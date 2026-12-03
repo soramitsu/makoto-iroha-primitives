@@ -1,0 +1,325 @@
+pub fn shape(payload: usize, k: usize, m: usize, maximum_row: usize) -> Option<Shape> {
+    if payload == 0
+        || k == 0
+        || k >= 65535
+        || m == 0
+        || m > 65535 - k
+        || maximum_row < 2
+        || maximum_row % 2 != 0 {
+        return None;
+    }
+    if maximum_row > usize::MAX / k {
+        return None;
+    }
+    let n = k + m;
+    let capacity = k * maximum_row;
+    let stripes = 1 + (payload - 1) / capacity;
+    let earlier = stripes - 1;
+    let remaining = payload - earlier * capacity;
+    let terminal_row = 2 * (1 + (remaining - 1) / (2 * k));
+    let before = earlier * maximum_row;
+    if stripes > usize::MAX / n || terminal_row > usize::MAX - before {
+        return None;
+    }
+    let widths = before + terminal_row;
+    if widths > usize::MAX / n || k > usize::MAX / (m + 3) {
+        return None;
+    }
+    Some(Shape {
+        payload: payload,
+        k: k,
+        m: m,
+        maximum_row: maximum_row,
+        stripes: stripes,
+        terminal_row: terminal_row,
+        chunks: stripes * n,
+        encoded: widths * n,
+    })
+}
+
+fn valid_shape(s: &Shape) -> bool {
+    match shape(s.payload, s.k, s.m, s.maximum_row) {
+        Some(t) => s.stripes == t.stripes
+            && s.terminal_row == t.terminal_row
+            && s.chunks == t.chunks
+            && s.encoded == t.encoded,
+        None => false,
+    }
+}
+
+fn width(s: &Shape, stripe: usize) -> usize {
+    if stripe + 1 == s.stripes { s.terminal_row } else { s.maximum_row }
+}
+
+pub fn chunk_range(s: &Shape, index: usize) -> Option<Row> {
+    if !valid_shape(&s) || index >= s.chunks {
+        return None;
+    }
+    let n = s.k + s.m;
+    let stripe = index / n;
+    let bytes = width(&s, stripe);
+    let start = stripe * n * s.maximum_row + (index % n) * bytes;
+    Some(Row { start: start, end: start + bytes })
+}
+
+// GF(2^16), primitive polynomial x^16 + x^12 + x^3 + x + 1.
+fn double(x: u16) -> u16 {
+    let t = (x as u32) << 1;
+    if t >= 65536 { (t ^ 0x1100b) as u16 } else { t as u16 }
+}
+
+fn product(a: u16, b: u16) -> u16 {
+    let mut sum = 0u16;
+    let mut term = a;
+    let mut bits = b;
+    while bits != 0
+        decreases bits
+    {
+        if (bits & 1) != 0 {
+            sum ^= term;
+        }
+        bits = bits >> 1;
+        term = double(term);
+    }
+    sum
+}
+
+fn inverse(x: u16) -> u16 {
+    // Every denominator is nonzero because all selected evaluation nodes differ.
+    let mut e = 65534u16;
+    let mut base = x;
+    let mut out = 1u16;
+    while e != 0
+        decreases e
+    {
+        if (e & 1) != 0 {
+            out = product(out, base);
+        }
+        base = product(base, base);
+        e = e >> 1;
+    }
+    out
+}
+
+// First k present indices, their evaluation points 2^index, inverse
+// Lagrange denominators, and a scratch vector for interpolation coefficients.
+fn prepare(k: usize, n: usize, stripe: usize, present: &[u8], work: &mut [u16]) -> bool {
+    let mut selected: usize = 0;
+    let mut node = 1u16;
+    let mut i: usize = 0;
+    while i < n
+        decreases n - i
+    {
+        let status = present[stripe * n + i];
+        if status > 1 {
+            return false;
+        }
+        if selected < k && status == 1 {
+            work[selected] = i as u16;
+            work[k + selected] = node;
+            selected += 1;
+        }
+        node = double(node);
+        i += 1;
+    }
+    if selected != k {
+        return false;
+    }
+    i = 0;
+    while i < k
+        decreases k - i
+    {
+        let mut w = 1u16;
+        let mut j: usize = 0;
+        while j < k
+            decreases k - j
+        {
+            if i != j {
+                w = product(w, work[k + i] ^ work[k + j]);
+            }
+            j += 1;
+        }
+        work[2 * k + i] = inverse(w);
+        i += 1;
+    }
+    true
+}
+
+// At target t the numerator for basis i is product(t+x_j, j != i).
+// A forward prefix and backward suffix supply every numerator in O(k).
+fn coefficients(k: usize, t: u16, work: &mut [u16]) {
+    let mut prefix = 1u16;
+    let mut i: usize = 0;
+    while i < k
+        decreases k - i
+    {
+        work[3 * k + i] = product(prefix, work[2 * k + i]);
+        prefix = product(prefix, t ^ work[k + i]);
+        i += 1;
+    }
+    let mut suffix = 1u16;
+    while i > 0
+        decreases i
+    {
+        i -= 1;
+        work[3 * k + i] = product(work[3 * k + i], suffix);
+        suffix = product(suffix, t ^ work[k + i]);
+    }
+}
+
+fn interpolate(
+    k: usize,
+    base: usize,
+    row: usize,
+    size: usize,
+    received: bool,
+    word: &mut [u8],
+    work: &[u16],
+) -> bool {
+    let mut at: usize = 0;
+    while at < size
+        decreases size - at
+    {
+        let mut symbol_out = 0u16;
+        let mut i: usize = 0;
+        while i < k
+            decreases k - i
+        {
+            let start = base + (work[i] as usize) * size + at;
+            let symbol = (word[start] as u16) | ((word[start + 1] as u16) << 8);
+            symbol_out ^= product(symbol, work[3 * k + i]);
+            i += 1;
+        }
+        let dest = base + row * size + at;
+        let lo = (symbol_out & 255) as u8;
+        let hi = (symbol_out >> 8) as u8;
+        if received {
+            if word[dest] != lo || word[dest + 1] != hi {
+                return false;
+            }
+        } else {
+            word[dest] = lo;
+            word[dest + 1] = hi;
+        }
+        at += 2;
+    }
+    true
+}
+
+pub fn reconstruct(
+    s: &Shape,
+    codeword: &mut [u8],
+    present: &[u8],
+    payload_out: &mut [u8],
+    workspace: &mut [u16],
+) -> bool {
+    if !valid_shape(&s)
+        || s.chunks > present.len()
+        || s.encoded > codeword.len()
+        || s.payload > payload_out.len()
+        || 4 * s.k > workspace.len() {
+        return false;
+    }
+    let n = s.k + s.m;
+    let mut stripe: usize = 0;
+    let mut copied: usize = 0;
+    while stripe < s.stripes
+        decreases s.stripes - stripe
+    {
+        let ready = prepare(s.k, n, stripe, &present, &mut workspace);
+        if !ready {
+            return false;
+        }
+        let size = width(&s, stripe);
+        let base = stripe * n * s.maximum_row;
+        let mut selected: usize = 0;
+        let mut t = 1u16;
+        let mut row: usize = 0;
+        while row < n
+            decreases n - row
+        {
+            if selected < s.k && row == (workspace[selected] as usize) {
+                selected += 1;
+            } else {
+                coefficients(s.k, t, &mut workspace);
+                let received = present[stripe * n + row] == 1;
+                let ok = interpolate(s.k, base, row, size, received, &mut codeword, &workspace);
+                if !ok {
+                    return false;
+                }
+            }
+            t = double(t);
+            row += 1;
+        }
+        let mut i: usize = 0;
+        let systematic = s.k * size;
+        while i < systematic
+            decreases systematic - i
+        {
+            if copied < s.payload {
+                payload_out[copied] = codeword[base + i];
+                copied += 1;
+            } else if codeword[base + i] != 0 {
+                return false;
+            }
+            i += 1;
+        }
+        stripe += 1;
+    }
+    copied == s.payload
+}
+
+#[test]
+fn reject_invalid_geometry() {
+    let odd = shape(4, 2, 1, 3);
+    let overflow = shape(usize::MAX, 2, 1, 2);
+    let large = shape(4, 65535, 1, 4);
+    assert odd == None && overflow == None && large == None;
+}
+
+#[test]
+fn reject_inconsistent_codeword_or_padding() {
+    let s = match shape(1, 1, 1, 4) {
+        Some(v) => v,
+        None => {
+            assert false;
+            return;
+        }
+    };
+    let mut codeword = [19u8, 0, 19, 0];
+    let all = [1u8, 1];
+    let parity = [0u8, 1];
+    let mut payload = [0u8; 1];
+    let mut work = [0u16; 4];
+    let ok = reconstruct(&s, &mut codeword, &all, &mut payload, &mut work);
+    assert ok && payload[0] == 19;
+    codeword[2] = 18;
+    let inconsistent = reconstruct(&s, &mut codeword, &all, &mut payload, &mut work);
+    assert !inconsistent;
+    codeword[3] = 1;
+    let padding = reconstruct(&s, &mut codeword, &parity, &mut payload, &mut work);
+    assert !padding;
+    let bad_flags = [2u8, 1];
+    let flags = reconstruct(&s, &mut codeword, &bad_flags, &mut payload, &mut work);
+    assert !flags;
+}
+
+#[test]
+fn terminal_geometry_and_field_polynomial() {
+    let s = match shape(13, 2, 2, 4) {
+        Some(v) => v,
+        None => {
+            assert false;
+            return;
+        }
+    };
+    let last = chunk_range(&s, 7);
+    let absent = chunk_range(&s, 8);
+    let doubled = double(32768);
+    let unit = product(35767, inverse(35767));
+    assert s.terminal_row == 4
+        && s.encoded == 32
+        && last == Some(Row { start: 28, end: 32 })
+        && absent == None;
+    assert doubled == 0x100b && unit == 1;
+}

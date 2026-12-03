@@ -1,4 +1,4 @@
-# Iroha chain labels
+# Iroha chain labels and compact RS16 erasure coding
 
 The [chain_label](src/chain_label.spec.mkt) module ports the shared
 `iroha_primitives::chain_id::validate_chain_id` grammar to Makoto.
@@ -12,7 +12,33 @@ the input untouched.
 Use the original bytes when comparing identities. For the compact Norito
 `ChainId` record, see the separate
 [model library](https://github.com/soramitsu/makoto-iroha-model-base).
-This package currently covers the chain label grammar only.
+
+
+## Compact RS16 codes
+
+The [RS16 module](src/rs16.spec.mkt) implements Iroha's exact compact stripe
+geometry and reconstructs every systematic and parity row from any k distinct
+rows per stripe. Symbols are little-endian GF(2^16) elements with primitive
+polynomial 0x1100b. Evaluation points are successive powers of 2. The scalar
+implementation evaluates systematic Vandermonde interpolation in caller-owned
+buffers. It compares extra received rows, checks the last stripe's zero padding
+and copies the original payload in systematic order.
+
+Use `shape` to validate geometry and `chunk_range` to locate each row in the
+ordered codeword. Set one presence byte for each independently authenticated
+row. `reconstruct` needs at least 4*k u16 workspace words. Treat outputs as
+scratch until reconstruction succeeds and every row commitment matches the
+signed manifest. A supplied honest row set authenticates neither its sender
+nor the certificate by itself.
+
+Run `python3 conformance/rs16_compare.py --kamotsu /path/to/kamotsu` to compare
+all 180 received-row masks across four codewords emitted by the Rust encoder.
+The [Rust fixture producer](conformance/rs16_reference.rs) uses
+`iroha_primitives::erasure::rs16::compact::CompactShape`. Passing its compiled
+binary as `--reference` checks that the pinned codewords still match Rust.
+
+TODO: measure the scalar kernel and add equivalent SIMD kernels as Makoto
+exposes vector operations.
 
 ## Compare with Rust
 

@@ -1,0 +1,38 @@
+/// Compact RS16 geometry. Each stripe has k systematic and m parity rows.
+#[derive(Copy)]
+pub struct Shape {
+    pub payload: usize,
+    pub k: usize,
+    pub m: usize,
+    pub maximum_row: usize,
+    pub stripes: usize,
+    pub terminal_row: usize,
+    pub chunks: usize,
+    pub encoded: usize,
+}
+
+#[derive(Copy)]
+pub struct Row {
+    pub start: usize,
+    pub end: usize,
+}
+
+/// Match iroha_primitives::erasure::rs16::compact::CompactShape::new.
+pub fn shape(payload: usize, k: usize, m: usize, maximum_row: usize) -> Option<Shape>;
+
+/// Half-open byte range of an ordered chunk in the complete compact codeword.
+pub fn chunk_range(s: &Shape, index: usize) -> Option<Row>;
+
+/// Recover every stripe from any k received rows, check every additional
+/// received row, reject nonzero terminal padding, and return the payload.
+/// present has one byte (0 or 1) per chunk. Workspace uses 4*k u16 words.
+/// On false the scratch/output buffers may contain partial results.
+/// Caller authenticates received rows and checks commitments on recovered
+/// rows before relying on either output. This function checks codeword algebra.
+pub fn reconstruct(
+    s: &Shape,
+    codeword: &mut [u8],
+    present: &[u8],
+    payload_out: &mut [u8],
+    workspace: &mut [u16],
+) -> bool;
