@@ -36,3 +36,19 @@ pub fn reconstruct(
     payload_out: &mut [u8],
     workspace: &mut [u16],
 ) -> bool;
+
+/// Lagrange coefficients for the 1..16 data and parity dimensions of a Sumeragi stripe.
+/// Each coefficient has four nibble tables for a complete 16-bit field multiplication.
+#[derive(Copy)]
+pub struct SystematicParity {
+    data: usize,
+    parity: usize,
+    table: [u16; 16384],
+}
+
+/// Prepare parity checks once for all stripes of a signed Sumeragi layout.
+pub fn systematic(data: usize, parity: usize) -> Option<SystematicParity>;
+
+/// Check a column window across all systematic and parity rows. The window
+/// contains `width` consecutive bytes per row in row order, with even boundaries.
+pub fn check_columns(plan: &SystematicParity, columns: &[u8], width: usize) -> bool;

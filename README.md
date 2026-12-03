@@ -31,6 +31,11 @@ scratch until reconstruction succeeds and every row commitment matches the
 signed manifest. A supplied honest row set authenticates neither its sender
 nor the certificate by itself.
 
+To verify a complete codeword from storage, prepare its coefficient table once
+with `systematic(k, m)`. Pass equal even-width column windows from all k+m
+rows of one stripe to `check_columns` in systematic-then-parity order.
+The memory requirement is independent of the payload length.
+
 Run `python3 conformance/rs16_compare.py --kamotsu /path/to/kamotsu` to compare
 all 180 received-row masks across four codewords emitted by the Rust encoder.
 The [Rust fixture producer](conformance/rs16_reference.rs) uses

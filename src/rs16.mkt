@@ -323,3 +323,122 @@ fn terminal_geometry_and_field_polynomial() {
         && absent == None;
     assert doubled == 0x100b && unit == 1;
 }
+
+pub fn systematic(data: usize, parity: usize) -> Option<SystematicParity> {
+    if data == 0 || data > 16 || parity == 0 || parity > 16 {
+        return None;
+    }
+    let mut plan = SystematicParity { data: data, parity: parity, table: [0u16; 16384] };
+    let mut work = [0u16; 64];
+    let all = [1u8; 32];
+    let ready = prepare(data, data + parity, 0, &all, &mut work);
+    if !ready {
+        return None;
+    }
+    let mut node = 1u16;
+    let mut i: usize = 0;
+    while i < data
+        decreases data - i
+    {
+        node = double(node);
+        i += 1;
+    }
+    let mut row: usize = 0;
+    while row < parity
+        decreases parity - row
+    {
+        coefficients(data, node, &mut work);
+        i = 0;
+        while i < data
+            decreases data - i
+        {
+            let base = (row * data + i) * 64;
+            let mut factor = work[3 * data + i];
+            let mut nibble: usize = 0;
+            while nibble < 4
+                decreases 4 - nibble
+            {
+                let mut digit: usize = 0;
+                while digit < 16
+                    decreases 16 - digit
+                {
+                    plan.table[base + nibble * 16 + digit] = product(factor, digit as u16);
+                    digit += 1;
+                }
+                factor = double(double(double(double(factor))));
+                nibble += 1;
+            }
+            i += 1;
+        }
+        node = double(node);
+        row += 1;
+    }
+    Some(plan)
+}
+
+pub fn check_columns(plan: &SystematicParity, columns: &[u8], width: usize) -> bool {
+    let k = plan.data;
+    let m = plan.parity;
+    if k == 0
+        || k > 16
+        || m == 0
+        || m > 16
+        || width == 0
+        || width % 2 != 0
+        || width > columns.len() / (k + m) {
+        return false;
+    }
+    let mut row: usize = 0;
+    while row < m
+        decreases m - row
+    {
+        let mut at: usize = 0;
+        while at < width
+            decreases width - at
+        {
+            let mut expected = 0u16;
+            let mut col: usize = 0;
+            while col < k
+                decreases k - col
+            {
+                let source = col * width + at;
+                let base = (row * k + col) * 64;
+                let lo = columns[source] as usize;
+                let hi = columns[source + 1] as usize;
+                expected ^= plan.table[base + (lo & 15)]
+                    ^ plan.table[base + 16 + (lo >> 4)]
+                    ^ plan.table[base + 32 + (hi & 15)]
+                    ^ plan.table[base + 48 + (hi >> 4)];
+                col += 1;
+            }
+            let dest = (k + row) * width + at;
+            let actual = (columns[dest] as u16) | ((columns[dest + 1] as u16) << 8);
+            if expected != actual {
+                return false;
+            }
+            at += 2;
+        }
+        row += 1;
+    }
+    true
+}
+
+#[test]
+fn rust_codeword_columns() {
+    // First 2-byte column pair of each row of the 13-byte Rust corpus codeword.
+    let mut columns = [0x13u8, 0x5c, 0x37, 0x80, 0x74, 0x28, 0xf9, 0x68];
+    let plan = match systematic(2, 2) {
+        Some(p) => p,
+        None => {
+            assert false;
+            return;
+        }
+    };
+    let valid = check_columns(&plan, &columns, 2);
+    let odd = check_columns(&plan, &columns, 1);
+    let wide = check_columns(&plan, &columns, 4);
+    columns[5] ^= 128;
+    let corrupt = check_columns(&plan, &columns, 2);
+    let rejected = systematic(17, 1);
+    assert valid && !odd && !wide && !corrupt && rejected == None;
+}
