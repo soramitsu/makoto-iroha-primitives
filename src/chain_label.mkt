@@ -1,0 +1,55 @@
+fn allowed(byte: u8, interior: bool) -> bool
+    ensures result == permitted(byte, interior)
+{
+    let letter_or_digit = (48 <= byte && byte <= 57)
+        || (65 <= byte && byte <= 90)
+        || (97 <= byte && byte <= 122);
+    // Period, underscore, colon and hyphen may occur anywhere inside a label.
+    let punctuation = byte == 46 || byte == 95 || byte == 58 || byte == 45;
+    letter_or_digit || (interior && punctuation)
+}
+
+pub fn valid(data: &[u8], start: usize, end: usize) -> bool {
+    if start >= end || end > data.len() || end - start > 128 {
+        return false;
+    }
+    let mut i = start;
+    while i < end
+        invariant start <= i <= end
+        invariant forall |j in start..i| permitted(data[j], start < j && j + 1 < end)
+        decreases end - i
+    {
+        if !allowed(data[i], start < i && i + 1 < end) {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+#[test]
+fn exact_ascii_grammar() {
+    let text = [0u8, 65, 46, 95, 58, 45, 122, 57, 32, 47, 195, 169];
+    let ok = valid(&text, 1, 8);
+    let one = valid(&text, 7, 8);
+    let leading = valid(&text, 2, 8);
+    let trailing = valid(&text, 1, 6);
+    let space = valid(&text, 1, 9);
+    let nul = valid(&text, 0, 8);
+    let path = [97u8, 47, 98];
+    let slash = valid(&path, 0, 3);
+    let accent = [97u8, 195, 169, 98];
+    let unicode = valid(&accent, 0, 4);
+    assert ok && one && !leading && !trailing && !space && !nul && !slash && !unicode;
+}
+
+#[test]
+fn bounds() {
+    let text = [65u8; 129];
+    let max = valid(&text, 1, 129);
+    let long = valid(&text, 0, 129);
+    let empty = valid(&text, 1, 1);
+    let reversed = valid(&text, 5, 2);
+    let outside = valid(&text, 2, 130);
+    assert max && !long && !empty && !reversed && !outside;
+}

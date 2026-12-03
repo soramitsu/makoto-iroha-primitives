@@ -1,0 +1,18 @@
+spec fn alphanumeric(byte: u8) -> bool {
+    (48 <= byte && byte <= 57) || (65 <= byte && byte <= 90) || (97 <= byte && byte <= 122)
+}
+
+spec fn permitted(byte: u8, interior: bool) -> bool {
+    alphanumeric(byte) || (interior && (byte == 46 || byte == 95 || byte == 58 || byte == 45))
+}
+
+/// Iroha's case-sensitive ASCII ChainId grammar over a bounded byte span.
+pub fn valid(data: &[u8], start: usize, end: usize) -> bool
+    ensures result
+        == (start < end
+            && end <= data.len()
+            && end - start <= 128
+            && (forall |i in start..end| permitted(data[i], start < i && i + 1 < end)));
+
+example valid([65, 45, 49], 0, 3) == true;
+example valid([65, 45, 49], 0, 2) != true;
