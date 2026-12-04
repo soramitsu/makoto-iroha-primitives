@@ -7,7 +7,8 @@ edition = "2027"
 makoto = "0.1.0"
 
 [library]
-modules = ["chain_label", "quantity", "rs16"]
+modules = ["chain_label", "quantity", "numeric_frame", "rs16"]
 
 [dependencies]
 num_bigint = { path = "../num_bigint" }
+norito = { path = "../norito" }

@@ -1,0 +1,8 @@
+/// The nominal type determines both the schema hash and the admissible number domain.
+pub enum NumericKind {
+    Integer,
+    Decimal,
+    Quantity,
+}
+/// Validate the complete numeric V1 frame in [start, end) using the selected nominal type.
+pub fn valid(kind: NumericKind, data: &[u8], start: usize, end: usize) -> bool;

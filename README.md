@@ -35,6 +35,10 @@ python3 "$PRIMITIVES/conformance/quantity_compare.py" \
     --kamotsu "$KAMOTSU" --reference /tmp/quantity-reference
 ```
 
+## Nominal numeric frames
+
+`numeric_frame::valid(kind, data, start, end)` validates the original fixed-layout Norito V1 frame for IntValueV1, DecimalValueV1 or QuantityValueV1. It checks the 16-byte type schema, layout, checksum, length, minimal signed two’s-complement mantissa, and the scaled decimal or nonnegative quantity domain. The largest accepted frame occupies 109 bytes.
+
 ## Compact RS16 codes
 
 The [RS16 module](src/rs16.spec.mkt) implements Iroha's exact compact stripe

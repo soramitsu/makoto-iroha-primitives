@@ -1,0 +1,144 @@
+use payload::Layout;
+
+fn schema(kind: NumericKind) -> [u8; 16] {
+    match kind {
+        NumericKind::Integer => [
+            0x07,
+            0xc0,
+            0x39,
+            0x45,
+            0x73,
+            0x63,
+            0xb9,
+            0xe1,
+            0xd3,
+            0x6b,
+            0xbd,
+            0x31,
+            0xd9,
+            0x3d,
+            0xec,
+            0x4a,
+        ],
+        NumericKind::Decimal => [
+            0xba,
+            0x2f,
+            0xfe,
+            0xd5,
+            0x2e,
+            0x4d,
+            0x8e,
+            0xe1,
+            0x6f,
+            0x17,
+            0xef,
+            0xef,
+            0xe1,
+            0x82,
+            0x85,
+            0x24,
+        ],
+        NumericKind::Quantity => [
+            0xe4,
+            0x76,
+            0x99,
+            0x84,
+            0xc8,
+            0x1c,
+            0xe0,
+            0xe8,
+            0xb6,
+            0x78,
+            0xf2,
+            0xeb,
+            0x06,
+            0x27,
+            0x4e,
+            0xe3,
+        ],
+    }
+}
+
+fn negative_decimal(bytes: &[u8], size: usize, scale: u8) -> bool {
+    if size > 1 && bytes[44 + size - 1] == 255 && bytes[44 + size - 2] >= 128 {
+        return false;
+    }
+    if scale == 0 {
+        return true;
+    }
+    // Form the absolute value in exactly the original width. Even the signed
+    // 512-bit minimum has a representable unsigned magnitude.
+    let mut magnitude = [0u8; 64];
+    let mut carry: u16 = 1;
+    let mut i: usize = 0;
+    while i < size
+        decreases size - i
+    {
+        let value = ((!bytes[44 + i]) as u16) + carry;
+        magnitude[i] = value as% u8;
+        carry = value >> 8;
+        i += 1;
+    }
+    biguint::rem_small(&magnitude, 10) != Some(0u8)
+}
+
+pub fn valid(kind: NumericKind, data: &[u8], start: usize, end: usize) -> bool {
+    if start > end || end > data.len() {
+        return false;
+    }
+    let used = end - start;
+    let scaled = kind != NumericKind::Integer;
+    let overhead = if scaled { 45usize } else { 44usize };
+    if used < overhead || used > overhead + 64 {
+        return false;
+    }
+    let mut bytes = [0u8; 109];
+    let mut i: usize = 0;
+    while i < used
+        decreases used - i
+    {
+        bytes[i] = data[start + i];
+        i += 1;
+    }
+    let id = schema(kind);
+    let frame = match frame::open_frame(&bytes, used, &id, 1) {
+        Some(f) => f,
+        None => {
+            return false;
+        }
+    };
+    if frame.layout != Layout::Fixed || frame.start != 40 {
+        return false;
+    }
+    let size = used - overhead;
+    if bytes[40] as usize != size || bytes[41] != 0 || bytes[42] != 0 || bytes[43] != 0 {
+        return false;
+    }
+    let scale = if scaled { bytes[used - 1] } else { 0u8 };
+    if scale > 28 {
+        return false;
+    }
+    if size > 0 && bytes[44 + size - 1] >= 128 {
+        return kind != NumericKind::Quantity && negative_decimal(&bytes, size, scale);
+    }
+    quantity::from_le_bytes(&bytes, 44, 44 + size, scale as u32) != None
+}
+
+#[test]
+fn nominal_types_and_negative_decimal_canonicality() {
+    let mut bytes = [0u8; 109];
+    let id = schema(NumericKind::Decimal);
+    bytes[40] = 1;
+    bytes[44] = 0xff;
+    bytes[45] = 1;
+    let first = frame::seal_frame(&mut bytes, &id, Layout::Fixed, 1, 46);
+    assert first == Some(46);
+    let ok = valid(NumericKind::Decimal, &bytes, 0, 46);
+    let nominal = valid(NumericKind::Integer, &bytes, 0, 46);
+    assert ok && !nominal;
+    bytes[44] = 0xf6;
+    let second = frame::seal_frame(&mut bytes, &id, Layout::Fixed, 1, 46);
+    assert second == Some(46);
+    let trailing = valid(NumericKind::Decimal, &bytes, 0, 46);
+    assert !trailing;
+}
