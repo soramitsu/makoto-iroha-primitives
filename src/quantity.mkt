@@ -1,3 +1,5 @@
+use biguint::Ordering;
+
 pub fn zero() -> Quantity {
     Quantity { magnitude: [0u8; 64], scale: 0 }
 }
@@ -151,7 +153,7 @@ fn arithmetic(a: Quantity, b: Quantity, subtract: bool) -> Option<Quantity> {
     if !valid(a) || !valid(b) {
         return None;
     }
-    let mut scale = if a.scale > b.scale { a.scale } else { b.scale };
+    let scale = if a.scale > b.scale { a.scale } else { b.scale };
     let mut bytes = aligned(a, scale);
     let rhs = aligned(b, scale);
     let mut fits: bool = false;
@@ -163,6 +165,12 @@ fn arithmetic(a: Quantity, b: Quantity, subtract: bool) -> Option<Quantity> {
     if !fits {
         return None;
     }
+    normalized(bytes, scale)
+}
+
+fn normalized(wide: [u8; 76], decimal_places: u32) -> Option<Quantity> {
+    let mut bytes = wide;
+    let mut scale = decimal_places;
     while scale > 0 && biguint::rem_small(&bytes, 10) == Some(0u8)
         decreases scale
     {
@@ -190,6 +198,77 @@ fn arithmetic(a: Quantity, b: Quantity, subtract: bool) -> Option<Quantity> {
 
 pub fn checked_add(a: Quantity, b: Quantity) -> Option<Quantity> {
     arithmetic(a, b, false)
+}
+
+pub fn at_most(value: Quantity, limit: Quantity) -> bool {
+    if !valid(value) || !valid(limit) {
+        return false;
+    }
+    let scale = if value.scale > limit.scale { value.scale } else { limit.scale };
+    let lhs = aligned(value, scale);
+    let rhs = aligned(limit, scale);
+    biguint::compare(&lhs, &rhs) != Ordering::Greater
+}
+
+#[test]
+fn compare_works_when_a_difference_would_not_fit() {
+    let mut max = zero();
+    max.magnitude = [255u8; 64];
+    max.magnitude[63] = 127;
+    let mut tiny = from_u64(1);
+    tiny.scale = 28;
+    let small = at_most(tiny, max);
+    let large = at_most(max, tiny);
+    assert small && !large;
+}
+
+pub fn checked_mul_count(value: Quantity, count: u64) -> Option<Quantity> {
+    if !valid(value) {
+        return None;
+    }
+    let mut wide = [0u8; 76];
+    // A 511-bit mantissa times a 64-bit count fits in 72 bytes. Each column
+    // sums at most eight byte products. Normalize before narrowing to Quantity.
+    let mut carry: u32 = 0;
+    let mut i: usize = 0;
+    while i < 72
+        decreases 72 - i
+    {
+        let mut column = carry;
+        let mut j: usize = 0;
+        while j < 8
+            decreases 8 - j
+        {
+            if j <= i && i - j < 64 {
+                let factor = ((count >> ((8 * j) as u32)) & 255) as u32;
+                column += (value.magnitude[i - j] as u32) * factor;
+            }
+            j += 1;
+        }
+        wide[i] = (column & 255) as u8;
+        carry = column >> 8;
+        i += 1;
+    }
+    normalized(wide, value.scale)
+}
+
+#[test]
+fn products_normalize_before_narrowing() {
+    let mut large = zero();
+    large.magnitude = [255u8; 64];
+    large.magnitude[63] = 127;
+    let bound = large;
+    let overflow = checked_mul_count(large, 2);
+    assert overflow == None;
+    large.scale = 1;
+    let restored = checked_mul_count(large, 10);
+    let free = checked_mul_count(large, 0);
+    let expected = zero();
+    assert restored == Some(bound) && free == Some(expected);
+    let one = from_u64(1);
+    let full = checked_mul_count(one, u64::MAX);
+    let max = from_u64(u64::MAX);
+    assert full == Some(max);
 }
 
 pub fn checked_sub(a: Quantity, b: Quantity) -> Option<Quantity> {

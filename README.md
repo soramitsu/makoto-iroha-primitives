@@ -23,8 +23,7 @@ intermediate before removing fractional trailing zeroes and enforcing the final
 bound. The unsigned magnitude kernels come from the [num_bigint package](https://github.com/soramitsu/makoto-num-bigint). The module also reads signed Norito mantissa spans and canonical quantity
 text and writes the same decimal text as Rust.
 
-The differential test evaluates 520 additions and subtractions, including
-fractional precision, carries, cancellation, overflow and underflow. From a Rust
+Use `checked_mul_count` to multiply a decimal fee rate by a u64 meter count and `at_most` to compare two canonical quantities with different scales. The differential test compares 1,040 additions, subtractions, multiplications and order comparisons against Rust, including fractional precision, carries, cancellation, overflow and underflow. From a Rust
 Iroha checkout with a warm `iroha_primitives` build, use the matching rlib and
 the library checkout in `PRIMITIVES`.
 

@@ -76,7 +76,18 @@ fn main() -> u8 uses io {
         let sub = quantity::checked_sub(a, b);
         let sum_ok = expected(add);
         let sub_ok = expected(sub);
-        if !sum_ok || !sub_ok { print_uint(i as u64); println(); return 3; }
+        let mut count: u64 = 0;
+        let mut j: usize = 0;
+        while j < 8 decreases 8 - j {
+            let byte = match read_byte() { Some(v) => v, None => { return 3; } };
+            count |= (byte as u64) << ((j * 8) as u32);
+            j += 1;
+        }
+        let scaled = quantity::checked_mul_count(a, count);
+        let product_ok = expected(scaled);
+        let order = read_byte();
+        let expected_order = if quantity::at_most(a, b) { Some(1u8) } else { Some(0u8) };
+        if !sum_ok || !sub_ok || !product_ok || order != expected_order { print_uint(i as u64); println(); return 3; }
         i += 1;
     }
     0
@@ -91,14 +102,21 @@ def main():
                         help="quantity_reference.rs linked with the Rust iroha_primitives crate")
     args = parser.parse_args()
     pairs = cases()
-    data = "".join(f"{a} {b}\n" for a, b in pairs)
+    rng = random.Random(8032)
+    edges = [0, 1, 2, 10, 2**32, 2**64 - 1]
+    counts = [edges[i % len(edges)] if i % 3 else rng.getrandbits(64) for i in range(len(pairs))]
+    data = "".join(f"{a} {b} {n}\n" for (a, b), n in zip(pairs, counts, strict=True))
     results = subprocess.check_output([args.reference.resolve()], input=data, text=True).splitlines()
     stream = bytearray()
-    for (a, b), result in zip(pairs, results, strict=True):
-        add, sub = result.split()
+    for (a, b), result, count in zip(pairs, results, counts, strict=True):
+        add, sub, product, order = result.split()
         for token in (a, b, add, sub):
             stream.append(len(token))
             stream.extend(token.encode("ascii"))
+        stream.extend(count.to_bytes(8, "little"))
+        stream.append(len(product))
+        stream.extend(product.encode("ascii"))
+        stream.append(int(order))
     with tempfile.TemporaryDirectory(prefix="makoto-quantities-") as tmp:
         root = Path(tmp).resolve()
         (root / "src").mkdir()
@@ -110,7 +128,7 @@ def main():
         (root / "src/main.mkt").write_text(DRIVER.replace("CASES", str(len(pairs))))
         subprocess.run([args.kamotsu.resolve(), "build"], cwd=root, check=True)
         subprocess.run([root / "target/debug/quantity_compare"], input=stream, check=True)
-    print(f"Checked-native Makoto and Rust agree on {2 * len(pairs)} Quantity results.")
+    print(f"Checked-native Makoto and Rust agree on {4 * len(pairs)} Quantity results.")
 
 
 if __name__ == "__main__":

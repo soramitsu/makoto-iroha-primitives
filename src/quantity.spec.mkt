@@ -22,3 +22,9 @@ pub fn write_decimal(value: Quantity, out: &mut [u8]) -> Option<usize>;
 pub fn checked_add(a: Quantity, b: Quantity) -> Option<Quantity>;
 /// Subtract exact decimal amounts, refusing underflow and unrepresentable results.
 pub fn checked_sub(a: Quantity, b: Quantity) -> Option<Quantity>;
+
+/// Multiply a fee rate by an unsigned meter count with exact normalization.
+pub fn checked_mul_count(value: Quantity, count: u64) -> Option<Quantity>;
+
+/// Compare valid canonical quantities after exact widening and scale alignment.
+pub fn at_most(value: Quantity, limit: Quantity) -> bool;
