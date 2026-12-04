@@ -16,52 +16,11 @@ pub fn from_u64(n: u64) -> Quantity {
     q
 }
 
-// Base-256 long division and multiplication. The extra limb bits fit in u16.
-fn mod10(bytes: &[u8]) -> u16 {
-    let mut rem: u16 = 0;
-    let mut i = bytes.len();
-    while i > 0
-        decreases i
-    {
-        i -= 1;
-        rem = (rem * 256 + bytes[i] as u16) % 10;
-    }
-    rem
-}
-
-fn div10(bytes: &mut [u8]) -> u8 {
-    let mut rem: u16 = 0;
-    let mut i = bytes.len();
-    while i > 0
-        decreases i
-    {
-        i -= 1;
-        let v = rem * 256 + bytes[i] as u16;
-        bytes[i] = (v / 10) as u8;
-        rem = v % 10;
-    }
-    rem as u8
-}
-
-fn mul10_add(bytes: &mut [u8], digit: u8) -> bool {
-    let mut carry = digit as u16;
-    let mut i: usize = 0;
-    while i < bytes.len()
-        decreases bytes.len() - i
-    {
-        let v = bytes[i] as u16 * 10 + carry;
-        bytes[i] = (v & 255) as u8;
-        carry = v >> 8;
-        i += 1;
-    }
-    carry == 0
-}
-
 pub fn valid(value: Quantity) -> bool {
     if value.scale > 28 || value.magnitude[63] >= 128 {
         return false;
     }
-    value.scale == 0 || mod10(&value.magnitude) != 0
+    value.scale == 0 || biguint::rem_small(&value.magnitude, 10) != Some(0u8)
 }
 
 pub fn from_le_bytes(data: &[u8], start: usize, end: usize, scale: u32) -> Option<Quantity> {
@@ -110,7 +69,7 @@ pub fn parse_decimal(data: &[u8], start: usize, end: usize) -> Option<Quantity> 
             if byte < 48 || byte > 57 {
                 return None;
             }
-            let fits = mul10_add(&mut q.magnitude, byte - 48);
+            let fits = biguint::checked_mul_add_small(&mut q.magnitude, 10, byte - 48);
             if !fits {
                 return None;
             }
@@ -133,7 +92,13 @@ pub fn write_decimal(value: Quantity, out: &mut [u8]) -> Option<usize> {
     while n < digits.len() && (n == 0 || magnitude != [0u8; 64])
         decreases digits.len() - n
     {
-        let r = div10(&mut magnitude);
+        let remainder = biguint::div_rem_small(&mut magnitude, 10);
+        let r = match remainder {
+            Some(r) => r,
+            None => {
+                return None;
+            }
+        };
         digits[n] = 48 + r;
         n += 1;
     }
@@ -175,7 +140,7 @@ fn aligned(value: Quantity, scale: u32) -> [u8; 76] {
     while s < scale
         decreases scale - s
     {
-        let ok = mul10_add(&mut bytes, 0);
+        let ok = biguint::checked_mul_add_small(&mut bytes, 10, 0);
         assert ok;
         s += 1;
     }
@@ -189,49 +154,31 @@ fn arithmetic(a: Quantity, b: Quantity, subtract: bool) -> Option<Quantity> {
     let mut scale = if a.scale > b.scale { a.scale } else { b.scale };
     let mut bytes = aligned(a, scale);
     let rhs = aligned(b, scale);
-    let mut carry: u16 = 0;
-    let mut i: usize = 0;
-    while i < bytes.len()
-        decreases bytes.len() - i
-    {
-        let lhs = bytes[i] as u16;
-        let other = rhs[i] as u16 + carry;
-        if subtract {
-            let v = 256 + lhs - other;
-            bytes[i] = (v & 255) as u8;
-            carry = if lhs < other { 1u16 } else { 0u16 };
-        } else {
-            let v = lhs + other;
-            bytes[i] = (v & 255) as u8;
-            carry = v >> 8;
-        }
-        i += 1;
+    let mut fits: bool = false;
+    if subtract {
+        fits = biguint::checked_sub_assign(&mut bytes, &rhs);
+    } else {
+        fits = biguint::checked_add_assign(&mut bytes, &rhs);
     }
-    if carry != 0 {
+    if !fits {
         return None;
     }
-    while scale > 0 && mod10(&bytes) == 0
+    while scale > 0 && biguint::rem_small(&bytes, 10) == Some(0u8)
         decreases scale
     {
-        let rem = div10(&mut bytes);
-        assert rem == 0;
+        let rem = biguint::div_rem_small(&mut bytes, 10);
+        assert rem == Some(0u8);
         scale -= 1;
     }
-    i = 64;
-    while i < bytes.len()
-        decreases bytes.len() - i
-    {
-        if bytes[i] != 0 {
-            return None;
-        }
-        i += 1;
+    if biguint::significant_len(&bytes) > 64 {
+        return None;
     }
     if bytes[63] >= 128 {
         return None;
     }
     let mut q = zero();
     q.scale = scale;
-    i = 0;
+    let mut i: usize = 0;
     while i < 64
         decreases 64 - i
     {

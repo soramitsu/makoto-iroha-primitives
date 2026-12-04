@@ -20,7 +20,7 @@ The [quantity module](src/quantity.spec.mkt) implements the canonical nonnegativ
 Iroha decimal domain. The little-endian mantissa spans 0 through 2^511−1 and the
 scale spans 0 through 28. Checked addition and subtraction retain the full aligned
 intermediate before removing fractional trailing zeroes and enforcing the final
-bound. The module also reads signed Norito mantissa spans and canonical quantity
+bound. The unsigned magnitude kernels come from the [num_bigint package](https://github.com/soramitsu/makoto-num-bigint). The module also reads signed Norito mantissa spans and canonical quantity
 text and writes the same decimal text as Rust.
 
 The differential test evaluates 520 additions and subtractions, including
@@ -87,6 +87,7 @@ This [Makoto](https://github.com/soramitsu/makoto) source library uses the packa
 
 ```sh
 git clone https://github.com/soramitsu/makoto-iroha-primitives.git iroha_primitives
+git clone https://github.com/soramitsu/makoto-num-bigint.git num_bigint
 kamotsu --package iroha_primitives check
 kamotsu --package iroha_primitives test
 ```
