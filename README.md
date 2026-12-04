@@ -20,7 +20,7 @@ The [quantity module](src/quantity.spec.mkt) implements the canonical nonnegativ
 Iroha decimal domain. The little-endian mantissa spans 0 through 2^511−1 and the
 scale spans 0 through 28. Checked addition and subtraction retain the full aligned
 intermediate before removing fractional trailing zeroes and enforcing the final
-bound. The unsigned magnitude kernels come from the [num_bigint package](https://github.com/soramitsu/makoto-num-bigint). The module also reads signed Norito mantissa spans and canonical quantity
+bound. The unsigned magnitude kernels come from the [num_bigint package](https://github.com/soramitsu/makoto-num-bigint). The module writes complete bare Norito quantities with their signed mantissa and scale. It also reads signed Norito mantissa spans and canonical quantity
 text and writes the same decimal text as Rust.
 
 Use `checked_mul_count` to multiply a decimal fee rate by a u64 meter count and `at_most` to compare two canonical quantities with different scales. The differential test compares 1,040 additions, subtractions, multiplications and order comparisons against Rust, including fractional precision, carries, cancellation, overflow and underflow. From a Rust

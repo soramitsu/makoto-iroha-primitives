@@ -28,3 +28,6 @@ pub fn checked_mul_count(value: Quantity, count: u64) -> Option<Quantity>;
 
 /// Compare valid canonical quantities after exact widening and scale alignment.
 pub fn at_most(value: Quantity, limit: Quantity) -> bool;
+
+/// Emit the exact compact Norito quantity payload (signed little-endian magnitude and scale).
+pub fn write_bare(q: Quantity, bytes: &mut [u8; 75]) -> Option<usize>;

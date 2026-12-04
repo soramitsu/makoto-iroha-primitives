@@ -384,3 +384,49 @@ fn exact_arithmetic_normalizes_before_narrowing() {
     let rejected = checked_add(noncanonical, smallest);
     assert !invalid && rejected == None;
 }
+
+pub fn write_bare(q: Quantity, bytes: &mut [u8; 75]) -> Option<usize> {
+    if !valid(q) {
+        return None;
+    }
+    let mut n: usize = 64;
+    while n > 0 && q.magnitude[n - 1] == 0
+        decreases n
+    {
+        n -= 1;
+    }
+    let signed = if n > 0 && q.magnitude[n - 1] >= 128 { n + 1 } else { n };
+    // Quantity uses a signed little-endian mantissa with a four-byte size,
+    // followed by a scale field. Owned<Quantity> forwards this bare encoding.
+    bytes[0] = (4 + signed) as u8;
+    let count = payload::write_word(&mut bytes, 1, 4, signed as u64);
+    if count != Some(5usize) {
+        return None;
+    }
+    let mut i: usize = 0;
+    while i < n
+        decreases n - i
+    {
+        bytes[5 + i] = q.magnitude[i];
+        i += 1;
+    }
+    if signed > n {
+        bytes[5 + n] = 0;
+    }
+    bytes[5 + signed] = 4;
+    payload::write_word(&mut bytes, 6 + signed, 4, q.scale as u64)
+}
+
+#[test]
+fn bare_monetary_wire_for_zero_and_signed_mantissa_boundary() {
+    let mut bytes = [0u8; 75];
+    let z = write_bare(zero(), &mut bytes);
+    assert z == Some(10usize) && bytes[0] == 4 && bytes[5] == 4;
+    let v = write_bare(from_u64(128), &mut bytes);
+    assert v == Some(12usize)
+        && bytes[0] == 6
+        && bytes[1] == 2
+        && bytes[5] == 128
+        && bytes[6] == 0
+        && bytes[7] == 4;
+}
