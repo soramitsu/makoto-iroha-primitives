@@ -507,6 +507,81 @@ pub fn recovery(k: usize, m: usize, available: u32) -> Option<RecoveryPlan> {
     }
     Some(plan)
 }
+// Reconstruct the two target symbols together. Each entry contains the
+// contribution to target 0 in the low half and to target 1 in the high half.
+// Byte planes combine adjacent nibble planes from the ordinary recovery plan.
+fn recover_four_two(plan: &RecoveryPlan, columns: &mut [u8], width: usize) -> bool {
+    let mut products = [0u32; 2048];
+    let mut s: usize = 0;
+    while s < 4
+        decreases 4 - s
+    {
+        let mut plane: usize = 0;
+        while plane < 2
+            decreases 2 - plane
+        {
+            let a = s * 64 + plane * 32;
+            let b = a + 4 * 64;
+            let mut byte: usize = 0;
+            while byte < 256
+                decreases 256 - byte
+            {
+                let lo = byte & 15;
+                let hi = 16 + (byte >> 4);
+                let first = plan.table[a + lo] ^ plan.table[a + hi];
+                let second = plan.table[b + lo] ^ plan.table[b + hi];
+                products[s * 512 + plane * 256 + byte] = (first as u32) | ((second as u32) << 16);
+                byte += 1;
+            }
+            plane += 1;
+        }
+        s += 1;
+    }
+    let a = (plan.sources[0] as usize) * width;
+    let b = (plan.sources[1] as usize) * width;
+    let c = (plan.sources[2] as usize) * width;
+    let d = (plan.sources[3] as usize) * width;
+    let x = (plan.targets[0] as usize) * width;
+    let y = (plan.targets[1] as usize) * width;
+    let check_x = (plan.available & (1u32 << (plan.targets[0] as u32))) != 0;
+    let check_y = (plan.available & (1u32 << (plan.targets[1] as u32))) != 0;
+    let mut at: usize = 0;
+    while at < width
+        decreases width - at
+    {
+        let value = products[columns[a + at] as usize]
+            ^ products[256 + (columns[a + at + 1] as usize)]
+            ^ products[512 + (columns[b + at] as usize)]
+            ^ products[768 + (columns[b + at + 1] as usize)]
+            ^ products[1024 + (columns[c + at] as usize)]
+            ^ products[1280 + (columns[c + at + 1] as usize)]
+            ^ products[1536 + (columns[d + at] as usize)]
+            ^ products[1792 + (columns[d + at + 1] as usize)];
+        let x_lo = (value & 255) as u8;
+        let x_hi = ((value >> 8) & 255) as u8;
+        let y_lo = ((value >> 16) & 255) as u8;
+        let y_hi = (value >> 24) as u8;
+        if check_x {
+            if columns[x + at] != x_lo || columns[x + at + 1] != x_hi {
+                return false;
+            }
+        } else {
+            columns[x + at] = x_lo;
+            columns[x + at + 1] = x_hi;
+        }
+        if check_y {
+            if columns[y + at] != y_lo || columns[y + at + 1] != y_hi {
+                return false;
+            }
+        } else {
+            columns[y + at] = y_lo;
+            columns[y + at + 1] = y_hi;
+        }
+        at += 2;
+    }
+    true
+}
+
 pub fn recover_columns(plan: &RecoveryPlan, columns: &mut [u8], width: usize) -> bool {
     let k = plan.k;
     let m = plan.m;
@@ -518,6 +593,10 @@ pub fn recover_columns(plan: &RecoveryPlan, columns: &mut [u8], width: usize) ->
         || width % 2 != 0
         || width > columns.len() / (k + m) {
         return false;
+    }
+    if k == 4 && m == 2 && width >= 8192 {
+        let recovered = recover_four_two(&plan, &mut columns, width);
+        return recovered;
     }
     let mut t: usize = 0;
     while t < m
@@ -579,4 +658,26 @@ fn selected_parity_and_systematic_columns_recover_the_rust_codeword() {
     let short = recovery(2, 2, 1);
     let excess = recovery(2, 2, 31);
     assert short == None && excess == None;
+}
+
+#[test]
+fn packed_four_two_recovers_and_checks_a_supplied_target() {
+    // A symbol from each row of the Rust 4+2 codeword in the full-row oracle.
+    let expected = [19u8, 92, 83, 156, 147, 220, 211, 28, 208, 12, 212, 242];
+    let mut columns = expected;
+    columns[4] = 0;
+    columns[5] = 0;
+    let prepared = recovery(4, 2, 59);
+    let plan = match prepared {
+        Some(p) => p,
+        None => {
+            assert false;
+            return;
+        }
+    };
+    let valid = recover_four_two(&plan, &mut columns, 2);
+    assert valid && columns == expected;
+    columns[11] ^= 1;
+    let corrupt = recover_four_two(&plan, &mut columns, 2);
+    assert !corrupt;
 }

@@ -1,0 +1,125 @@
+// Consume a systematic Rust codeword, recover it from each admissible set of
+// originals, and reject a one-bit error in every surplus original.
+fn compare(original: &[u8], columns: &mut [u8], width: usize) -> bool {
+    let mut mask = 0u32;
+    while mask < 64
+        decreases 64 - mask
+    {
+        let mut present: usize = 0;
+        let mut row: usize = 0;
+        while row < 6
+            decreases 6 - row
+        {
+            let stored = (mask & (1u32 << (row as u32))) != 0;
+            if stored {
+                present += 1;
+            }
+            let mut i: usize = 0;
+            while i < width
+                decreases width - i
+            {
+                let at = row * width + i;
+                columns[at] = if stored { original[row * 262144 + i] } else { 0u8 };
+                i += 1;
+            }
+            row += 1;
+        }
+        match rs16::recovery(4, 2, mask) {
+            Some(plan) => {
+                if present < 4 {
+                    return false;
+                }
+                let accepted = rs16::recover_columns(&plan, &mut columns, width);
+                if !accepted {
+                    return false;
+                }
+                row = 0;
+                while row < 6
+                    decreases 6 - row
+                {
+                    let mut i: usize = 0;
+                    while i < width
+                        decreases width - i
+                    {
+                        if columns[row * width + i] != original[row * 262144 + i] {
+                            return false;
+                        }
+                        i += 1;
+                    }
+                    row += 1;
+                }
+                present = 0;
+                row = 0;
+                while row < 6
+                    decreases 6 - row
+                {
+                    if (mask & (1u32 << (row as u32))) != 0 {
+                        present += 1;
+                        if present > 4 {
+                            let positions = [row * width, (row + 1) * width - 1];
+                            let mut j: usize = 0;
+                            while j < positions.len()
+                                decreases positions.len() - j
+                            {
+                                columns[positions[j]] ^= 1;
+                                let corrupt = rs16::recover_columns(&plan, &mut columns, width);
+                                if corrupt {
+                                    return false;
+                                }
+                                columns[positions[j]] ^= 1;
+                                j += 1;
+                            }
+                        }
+                    }
+                    row += 1;
+                }
+            },
+            None => {
+                if present >= 4 {
+                    return false;
+                }
+            }
+        }
+        mask += 1;
+    }
+    true
+}
+fn run(original: &mut [u8], columns: &mut [u8]) -> u8
+    uses io
+{
+    let mut i: usize = 0;
+    while i < original.len()
+        decreases original.len() - i
+    {
+        match read_byte() {
+            Some(b) => {
+                original[i] = b;
+            },
+            None => {
+                return 1;
+            }
+        }
+        i += 1;
+    }
+    if read_byte() != None {
+        return 2;
+    }
+    let widths = [2usize, 8190, 8192, 8194, 262144];
+    let mut j: usize = 0;
+    while j < widths.len()
+        decreases widths.len() - j
+    {
+        let accepted = compare(&original, &mut columns, widths[j]);
+        if !accepted {
+            return 3;
+        }
+        j += 1;
+    }
+    0
+}
+fn main() -> u8
+    uses io
+{
+    let status = run(&mut scratch_bytes(1572864), &mut scratch_bytes(1572864));
+    status
+}

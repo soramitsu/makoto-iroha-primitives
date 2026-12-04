@@ -65,17 +65,19 @@ a mutable equal-width column window to `recover_columns`. The function
 interpolates missing columns and checks every additional received column
 against the same basis. Authenticate the resulting rows against their
 individual signed commitments. Both streaming kernels use memory independent
-of the payload length.
+of the payload length. On 4+2 windows at least 8 KiB wide, recovery combines
+both targets into a 32-bit lookup result. Eight 256-entry byte tables require
+8 KiB of temporary storage and work with any four selected row indices.
 
 Run `python3 conformance/rs16_compare.py --kamotsu /path/to/kamotsu` to compare
 all 180 received-row masks across four codewords emitted by the Rust encoder,
 plus ten selected masks at the full sixteen-data, sixteen-parity limit.
 The [Rust fixture producer](conformance/rs16_reference.rs) uses
 `iroha_primitives::erasure::rs16::compact::CompactShape`. Passing its compiled
-binary as `--reference` checks that the pinned codewords still match Rust.
+binary as `--reference` checks the pinned codewords and tests all 64 row masks
+on a fresh 4+2 Rust codeword with 256 KiB rows, including corrupt surplus originals.
 
-TODO: measure the scalar kernel and add equivalent SIMD kernels as Makoto
-exposes vector operations.
+TODO: add equivalent SIMD kernels as Makoto exposes vector operations.
 
 ## Compare with Rust
 

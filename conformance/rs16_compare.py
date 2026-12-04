@@ -130,6 +130,18 @@ def main():
         (pkg/"src/main.mkt").write_text(program + "\nfn main()->u8 {\n"+checks+"\n0\n}\n")
         subprocess.run([compiler,"build"],cwd=pkg,check=True)
         subprocess.run([pkg/"target/debug/rs16_vectors"],check=True)
+        if args.reference:
+            # Run every 4+2 selection at the maximum row width on a fresh Rust
+            # codeword. Each surplus row is corrupted at both ends in turn.
+            with (pkg / "Kamotsu.toml").open("a") as manifest:
+                manifest.write("\n[capabilities]\nio = true\n")
+            shutil.copyfile(HERE / "rs16_wide.mkt", pkg / "src/main.mkt")
+            subprocess.run([compiler, "build"], cwd=pkg, check=True)
+            wide = subprocess.check_output([args.reference.resolve(), "--wide-four-two"])
+            if len(wide) != 6 * 262144:
+                raise ValueError("Rust oracle emitted an unexpected 4+2 codeword length")
+            subprocess.run([pkg / "target/debug/rs16_vectors"], input=wide, check=True)
+            print("Verified all 64 4+2 masks at five window widths through 256 KiB, including corrupt surplus originals.")
     print("Verified both decoders for every mask on four Rust codewords and ten 16+16 selections, including cross-stripe bases, pure parity, bit 31, insufficient rows and corrupt extra originals.")
 
 
