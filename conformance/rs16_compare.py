@@ -41,6 +41,46 @@ def native_case(i, line):
             }}
             chunk+=1;
         }}
+        let mut stripe: usize=0;
+        while stripe<s.stripes decreases s.stripes-stripe {{
+            let first=match rs16::chunk_range(&s,stripe*{n}) {{Some(v)=>v,None=>{{return false;}}}};
+            let width=first.end-first.start;
+            let mut columns=[0u8;{n*row}];
+            let mut basis=0u32;
+            let mut last: usize=0;
+            let mut r: usize=0;
+            while r<{n} decreases {n}-r {{
+                if flags[stripe*{n}+r]!=0 {{
+                    basis|=1u32<<(r as u32);
+                    last=r;
+                }}
+                let mut j: usize=0;
+                while j<width decreases width-j {{
+                    columns[r*width+j]=word[first.start+r*width+j];
+                    j+=1;
+                }}
+                r+=1;
+            }}
+            match rs16::recovery({k},{m},basis) {{
+                Some(plan)=>{{
+                    if count<{k} {{return false;}}
+                    let recovered=rs16::recover_columns(&plan,&mut columns,width);
+                    if !recovered {{return false;}}
+                    let mut j: usize=0;
+                    while j<{n}*width decreases {n}*width-j {{
+                        if columns[j]!=full[first.start+j] {{return false;}}
+                        j+=1;
+                    }}
+                    if count>{k} {{
+                        columns[last*width]^=1;
+                        let inconsistent=rs16::recover_columns(&plan,&mut columns,width);
+                        if inconsistent {{return false;}}
+                    }}
+                }},
+                None=>{{if count>={k} {{return false;}}}}
+            }}
+            stripe+=1;
+        }}
         let mut scratch=[0u16;{4*k}];
         let mut payload=[0u8;{length}];
         let ok=rs16::reconstruct(&s,&mut word,&flags,&mut payload,&mut scratch);
@@ -84,7 +124,7 @@ def main():
         (pkg/"src/main.mkt").write_text(program + "\nfn main()->u8 {\n"+checks+"\n0\n}\n")
         subprocess.run([compiler,"build"],cwd=pkg,check=True)
         subprocess.run([pkg/"target/debug/rs16_vectors"],check=True)
-    print("Verified all 180 row selections against four Rust codewords.")
+    print("Verified both decoders for all 180 availability masks against four Rust codewords, including per-stripe bases and corrupt additional originals.")
 
 
 if __name__ == "__main__":

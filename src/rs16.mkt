@@ -324,6 +324,25 @@ fn terminal_geometry_and_field_polynomial() {
     assert doubled == 0x100b && unit == 1;
 }
 
+// Precompute four nibble planes for multiplication by a fixed field element.
+fn multiplication_table(table: &mut [u16], base: usize, coefficient: u16) {
+    let mut factor = coefficient;
+    let mut nibble: usize = 0;
+    while nibble < 4
+        decreases 4 - nibble
+    {
+        let mut digit: usize = 0;
+        while digit < 16
+            decreases 16 - digit
+        {
+            table[base + nibble * 16 + digit] = product(factor, digit as u16);
+            digit += 1;
+        }
+        factor = double(double(double(double(factor))));
+        nibble += 1;
+    }
+}
+
 pub fn systematic(data: usize, parity: usize) -> Option<SystematicParity> {
     if data == 0 || data > 16 || parity == 0 || parity > 16 {
         return None;
@@ -353,21 +372,7 @@ pub fn systematic(data: usize, parity: usize) -> Option<SystematicParity> {
             decreases data - i
         {
             let base = (row * data + i) * 64;
-            let mut factor = work[3 * data + i];
-            let mut nibble: usize = 0;
-            while nibble < 4
-                decreases 4 - nibble
-            {
-                let mut digit: usize = 0;
-                while digit < 16
-                    decreases 16 - digit
-                {
-                    plan.table[base + nibble * 16 + digit] = product(factor, digit as u16);
-                    digit += 1;
-                }
-                factor = double(double(double(double(factor))));
-                nibble += 1;
-            }
+            multiplication_table(&mut plan.table, base, work[3 * data + i]);
             i += 1;
         }
         node = double(node);
@@ -441,4 +446,137 @@ fn rust_codeword_columns() {
     let corrupt = check_columns(&plan, &columns, 2);
     let rejected = systematic(17, 1);
     assert valid && !odd && !wide && !corrupt && rejected == None;
+}
+
+pub fn recovery(k: usize, m: usize, available: u32) -> Option<RecoveryPlan> {
+    if k == 0 || k > 16 || m == 0 || m > 16 || (k + m < 32 && available >> ((k + m) as u32) != 0) {
+        return None;
+    }
+    let n = k + m;
+    let mut present = [0u8; 32];
+    let mut i: usize = 0;
+    while i < n
+        decreases n - i
+    {
+        present[i] = ((available >> (i as u32)) & 1) as u8;
+        i += 1;
+    }
+    let mut work = [0u16; 64];
+    let ready = prepare(k, n, 0, &present, &mut work);
+    if !ready {
+        return None;
+    }
+    let mut plan = RecoveryPlan {
+        k: k,
+        m: m,
+        available: available,
+        sources: [0u8; 16],
+        targets: [0u8; 16],
+        table: [0u16; 16384],
+    };
+    i = 0;
+    while i < k
+        decreases k - i
+    {
+        plan.sources[i] = work[i] as u8;
+        i += 1;
+    }
+    let mut src: usize = 0;
+    let mut dest: usize = 0;
+    let mut node = 1u16;
+    let mut row: usize = 0;
+    while row < n
+        decreases n - row
+    {
+        if src < k && row == plan.sources[src] as usize {
+            src += 1;
+        } else {
+            plan.targets[dest] = row as u8;
+            coefficients(k, node, &mut work);
+            i = 0;
+            while i < k
+                decreases k - i
+            {
+                multiplication_table(&mut plan.table, (dest * k + i) * 64, work[3 * k + i]);
+                i += 1;
+            }
+            dest += 1;
+        }
+        node = double(node);
+        row += 1;
+    }
+    Some(plan)
+}
+pub fn recover_columns(plan: &RecoveryPlan, columns: &mut [u8], width: usize) -> bool {
+    let k = plan.k;
+    let m = plan.m;
+    if k == 0
+        || k > 16
+        || m == 0
+        || m > 16
+        || width == 0
+        || width % 2 != 0
+        || width > columns.len() / (k + m) {
+        return false;
+    }
+    let mut t: usize = 0;
+    while t < m
+        decreases m - t
+    {
+        let row = plan.targets[t] as usize;
+        let stored = (plan.available & (1u32 << (row as u32))) != 0;
+        let mut at: usize = 0;
+        while at < width
+            decreases width - at
+        {
+            let mut value = 0u16;
+            let mut s: usize = 0;
+            while s < k
+                decreases k - s
+            {
+                let p = (plan.sources[s] as usize) * width + at;
+                let base = (t * k + s) * 64;
+                let lo = columns[p] as usize;
+                let hi = columns[p + 1] as usize;
+                value ^= plan.table[base + (lo & 15)]
+                    ^ plan.table[base + 16 + (lo >> 4)]
+                    ^ plan.table[base + 32 + (hi & 15)]
+                    ^ plan.table[base + 48 + (hi >> 4)];
+                s += 1;
+            }
+            let p = row * width + at;
+            let lo = (value & 255) as u8;
+            let hi = (value >> 8) as u8;
+            if stored {
+                if columns[p] != lo || columns[p + 1] != hi {
+                    return false;
+                }
+            } else {
+                columns[p] = lo;
+                columns[p + 1] = hi;
+            }
+            at += 2;
+        }
+        t += 1;
+    }
+    true
+}
+
+#[test]
+fn selected_parity_and_systematic_columns_recover_the_rust_codeword() {
+    let mask = 6u32;
+    let source = recovery(2, 2, mask);
+    let p = match source {
+        Some(v) => v,
+        None => {
+            assert false;
+            return;
+        }
+    };
+    let mut bytes = [255u8, 255, 0x37, 0x80, 0x74, 0x28, 255, 255];
+    let valid = recover_columns(&p, &mut bytes, 2);
+    assert valid && bytes == [0x13u8, 0x5c, 0x37, 0x80, 0x74, 0x28, 0xf9, 0x68];
+    let short = recovery(2, 2, 1);
+    let excess = recovery(2, 2, 31);
+    assert short == None && excess == None;
 }

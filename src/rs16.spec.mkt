@@ -52,3 +52,20 @@ pub fn systematic(data: usize, parity: usize) -> Option<SystematicParity>;
 /// Check a column window across all systematic and parity rows. The window
 /// contains `width` consecutive bytes per row in row order, with even boundaries.
 pub fn check_columns(plan: &SystematicParity, columns: &[u8], width: usize) -> bool;
+
+/// Interpolation plan from this stripe's first k distinct received indices. Bit i
+/// names row i, systematic before parity. Other received columns are checked.
+#[derive(Copy)]
+pub struct RecoveryPlan {
+    k: usize,
+    m: usize,
+    available: u32,
+    sources: [u8; 16],
+    targets: [u8; 16],
+    table: [u16; 16384],
+}
+/// Prepare one stock k+m stripe, with 1–16 rows of each kind and any k sources.
+pub fn recovery(k: usize, m: usize, available: u32) -> Option<RecoveryPlan>;
+/// Recover the missing columns and check each additional supplied row. Each row
+/// occupies width consecutive bytes. Reuse the plan for even windows in the same stripe.
+pub fn recover_columns(plan: &RecoveryPlan, columns: &mut [u8], width: usize) -> bool;

@@ -59,7 +59,13 @@ nor the certificate by itself.
 To verify a complete codeword from storage, prepare its coefficient table once
 with `systematic(k, m)`. Pass equal even-width column windows from all k+m
 rows of one stripe to `check_columns` in systematic-then-parity order.
-The memory requirement is independent of the payload length.
+For a partial codeword, use `recovery(k, m, available)` separately for each
+stripe. Bit zero is its first systematic row. Pass the resulting plan and
+a mutable equal-width column window to `recover_columns`. The function
+interpolates missing columns and checks every additional received column
+against the same basis. Authenticate the resulting rows against their
+individual signed commitments. Both streaming kernels use memory independent
+of the payload length.
 
 Run `python3 conformance/rs16_compare.py --kamotsu /path/to/kamotsu` to compare
 all 180 received-row masks across four codewords emitted by the Rust encoder.
