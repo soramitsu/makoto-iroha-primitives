@@ -68,7 +68,8 @@ individual signed commitments. Both streaming kernels use memory independent
 of the payload length.
 
 Run `python3 conformance/rs16_compare.py --kamotsu /path/to/kamotsu` to compare
-all 180 received-row masks across four codewords emitted by the Rust encoder.
+all 180 received-row masks across four codewords emitted by the Rust encoder,
+plus ten selected masks at the full sixteen-data, sixteen-parity limit.
 The [Rust fixture producer](conformance/rs16_reference.rs) uses
 `iroha_primitives::erasure::rs16::compact::CompactShape`. Passing its compiled
 binary as `--reference` checks that the pinned codewords still match Rust.

@@ -16,13 +16,19 @@ def native_case(i, line):
     word = bytes.fromhex(codeword)
     n = k + m
     stripes = (length-1)//(k*row)+1
+    masks = (range(2**n) if n < 32 else
+             (0, 0x00007fff, 0xfffe0000, 0x0000ffff, 0xffff0000,
+              0x80007fff, 0xaaaaaaaa, 0x55555555, 0x0f0f0f0f, 0xffffffff))
+    samples = ", ".join(f"{value}u32" for value in masks)
     data = ", ".join(f"{b}u8" for b in word)
     return f"""fn case_{i}() -> bool {{
     let s=match rs16::shape({length},{k},{m},{row}){{Some(v)=>v,None=>{{return false;}}}};
     let full=[{data}];
     if s.encoded!=full.len() || s.chunks!={stripes*n} {{return false;}}
-    let mut mask=0u32;
-    while mask<{2**n} decreases {2**n}-mask {{
+    let masks=[{samples}];
+    let mut selection: usize=0;
+    while selection<masks.len() decreases masks.len()-selection {{
+        let mask=masks[selection];
         let mut word=full;
         let mut flags=[0u8;{stripes*n}];
         let mut count: usize=0;
@@ -93,7 +99,7 @@ def native_case(i, line):
                 j+=1;
             }}
         }}
-        mask+=1;
+        selection+=1;
     }}
     true
 }}
@@ -124,7 +130,7 @@ def main():
         (pkg/"src/main.mkt").write_text(program + "\nfn main()->u8 {\n"+checks+"\n0\n}\n")
         subprocess.run([compiler,"build"],cwd=pkg,check=True)
         subprocess.run([pkg/"target/debug/rs16_vectors"],check=True)
-    print("Verified both decoders for all 180 availability masks against four Rust codewords, including per-stripe bases and corrupt additional originals.")
+    print("Verified both decoders for every mask on four Rust codewords and ten 16+16 selections, including cross-stripe bases, pure parity, bit 31, insufficient rows and corrupt extra originals.")
 
 
 if __name__ == "__main__":
