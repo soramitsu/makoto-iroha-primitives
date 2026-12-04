@@ -1,0 +1,360 @@
+pub fn zero() -> Quantity {
+    Quantity { magnitude: [0u8; 64], scale: 0 }
+}
+
+pub fn from_u64(n: u64) -> Quantity {
+    let mut q = zero();
+    let mut i: usize = 0;
+    let mut rest = n;
+    while i < 8
+        decreases 8 - i
+    {
+        q.magnitude[i] = (rest & 255) as u8;
+        rest = rest >> 8;
+        i += 1;
+    }
+    q
+}
+
+// Base-256 long division and multiplication. The extra limb bits fit in u16.
+fn mod10(bytes: &[u8]) -> u16 {
+    let mut rem: u16 = 0;
+    let mut i = bytes.len();
+    while i > 0
+        decreases i
+    {
+        i -= 1;
+        rem = (rem * 256 + bytes[i] as u16) % 10;
+    }
+    rem
+}
+
+fn div10(bytes: &mut [u8]) -> u8 {
+    let mut rem: u16 = 0;
+    let mut i = bytes.len();
+    while i > 0
+        decreases i
+    {
+        i -= 1;
+        let v = rem * 256 + bytes[i] as u16;
+        bytes[i] = (v / 10) as u8;
+        rem = v % 10;
+    }
+    rem as u8
+}
+
+fn mul10_add(bytes: &mut [u8], digit: u8) -> bool {
+    let mut carry = digit as u16;
+    let mut i: usize = 0;
+    while i < bytes.len()
+        decreases bytes.len() - i
+    {
+        let v = bytes[i] as u16 * 10 + carry;
+        bytes[i] = (v & 255) as u8;
+        carry = v >> 8;
+        i += 1;
+    }
+    carry == 0
+}
+
+pub fn valid(value: Quantity) -> bool {
+    if value.scale > 28 || value.magnitude[63] >= 128 {
+        return false;
+    }
+    value.scale == 0 || mod10(&value.magnitude) != 0
+}
+
+pub fn from_le_bytes(data: &[u8], start: usize, end: usize, scale: u32) -> Option<Quantity> {
+    if start > end || end > data.len() || end - start > 64 {
+        return None;
+    }
+    let n = end - start;
+    if n > 0 {
+        let high = data[end - 1];
+        if high >= 128 || (high == 0 && (n == 1 || data[end - 2] < 128)) {
+            return None;
+        }
+    }
+    let mut q = zero();
+    q.scale = scale;
+    let mut i: usize = 0;
+    while i < n
+        decreases n - i
+    {
+        q.magnitude[i] = data[start + i];
+        i += 1;
+    }
+    if valid(q) { Some(q) } else { None }
+}
+
+pub fn parse_decimal(data: &[u8], start: usize, end: usize) -> Option<Quantity> {
+    if start >= end || end > data.len() || end - start > 155 {
+        return None;
+    }
+    if data[start] == 48 && end - start > 1 && data[start + 1] != 46 {
+        return None;
+    }
+    let mut q = zero();
+    let mut fraction = false;
+    let mut i = start;
+    while i < end
+        decreases end - i
+    {
+        let byte = data[i];
+        if byte == 46 {
+            if fraction || i == start || i + 1 == end {
+                return None;
+            }
+            fraction = true;
+        } else {
+            if byte < 48 || byte > 57 {
+                return None;
+            }
+            let fits = mul10_add(&mut q.magnitude, byte - 48);
+            if !fits {
+                return None;
+            }
+            if fraction {
+                q.scale += 1;
+            }
+        }
+        i += 1;
+    }
+    if valid(q) { Some(q) } else { None }
+}
+
+pub fn write_decimal(value: Quantity, out: &mut [u8]) -> Option<usize> {
+    if !valid(value) {
+        return None;
+    }
+    let mut digits = [0u8; 154];
+    let mut magnitude = value.magnitude;
+    let mut n: usize = 0;
+    while n < digits.len() && (n == 0 || magnitude != [0u8; 64])
+        decreases digits.len() - n
+    {
+        let r = div10(&mut magnitude);
+        digits[n] = 48 + r;
+        n += 1;
+    }
+    let scale = value.scale as usize;
+    // Below one, include an integral zero and all leading fractional zeroes.
+    let width = if n > scale { n } else { scale + 1 };
+    let length = if scale > 0 { width + 1 } else { width };
+    if length > out.len() {
+        return None;
+    }
+    let mut at: usize = 0;
+    let mut i = width;
+    while i > 0
+        decreases i
+    {
+        if i == scale {
+            out[at] = 46;
+            at += 1;
+        }
+        i -= 1;
+        out[at] = if i < n { digits[i] } else { 48u8 };
+        at += 1;
+    }
+    Some(length)
+}
+
+// 511 magnitude bits plus ceil(28 * log2(10)) alignment bits and one sum
+// carry fit in 76 bytes. Narrow only after decimal normalization.
+fn aligned(value: Quantity, scale: u32) -> [u8; 76] {
+    let mut bytes = [0u8; 76];
+    let mut i: usize = 0;
+    while i < 64
+        decreases 64 - i
+    {
+        bytes[i] = value.magnitude[i];
+        i += 1;
+    }
+    let mut s = value.scale;
+    while s < scale
+        decreases scale - s
+    {
+        let ok = mul10_add(&mut bytes, 0);
+        assert ok;
+        s += 1;
+    }
+    bytes
+}
+
+fn arithmetic(a: Quantity, b: Quantity, subtract: bool) -> Option<Quantity> {
+    if !valid(a) || !valid(b) {
+        return None;
+    }
+    let mut scale = if a.scale > b.scale { a.scale } else { b.scale };
+    let mut bytes = aligned(a, scale);
+    let rhs = aligned(b, scale);
+    let mut carry: u16 = 0;
+    let mut i: usize = 0;
+    while i < bytes.len()
+        decreases bytes.len() - i
+    {
+        let lhs = bytes[i] as u16;
+        let other = rhs[i] as u16 + carry;
+        if subtract {
+            let v = 256 + lhs - other;
+            bytes[i] = (v & 255) as u8;
+            carry = if lhs < other { 1u16 } else { 0u16 };
+        } else {
+            let v = lhs + other;
+            bytes[i] = (v & 255) as u8;
+            carry = v >> 8;
+        }
+        i += 1;
+    }
+    if carry != 0 {
+        return None;
+    }
+    while scale > 0 && mod10(&bytes) == 0
+        decreases scale
+    {
+        let rem = div10(&mut bytes);
+        assert rem == 0;
+        scale -= 1;
+    }
+    i = 64;
+    while i < bytes.len()
+        decreases bytes.len() - i
+    {
+        if bytes[i] != 0 {
+            return None;
+        }
+        i += 1;
+    }
+    if bytes[63] >= 128 {
+        return None;
+    }
+    let mut q = zero();
+    q.scale = scale;
+    i = 0;
+    while i < 64
+        decreases 64 - i
+    {
+        q.magnitude[i] = bytes[i];
+        i += 1;
+    }
+    Some(q)
+}
+
+pub fn checked_add(a: Quantity, b: Quantity) -> Option<Quantity> {
+    arithmetic(a, b, false)
+}
+
+pub fn checked_sub(a: Quantity, b: Quantity) -> Option<Quantity> {
+    arithmetic(a, b, true)
+}
+
+#[test]
+fn strict_signed_mantissa_and_scale() {
+    let data = [0u8, 128, 0, 1, 10];
+    let empty = from_le_bytes(&data, 1, 1, 0);
+    let zero_byte = from_le_bytes(&data, 0, 1, 0);
+    let sign_pad = from_le_bytes(&data, 1, 3, 0);
+    let negative = from_le_bytes(&data, 1, 2, 0);
+    let redundant_pad = [127u8, 0u8];
+    let padded = from_le_bytes(&redundant_pad, 0, 2, 0);
+    let fraction_zero = from_le_bytes(&data, 1, 1, 1);
+    let decimal_zero = from_le_bytes(&data, 4, 5, 1);
+    let too_precise = from_le_bytes(&data, 3, 4, 29);
+    let above = [255u8; 64];
+    let large = from_le_bytes(&above, 0, 64, 0);
+    let invalid_span = from_le_bytes(&data, 3, 2, 0);
+    let long_span = from_le_bytes(&data, 0, 6, 0);
+    let z = zero();
+    let positive_padded = from_u64(128);
+    assert empty == Some(z) && zero_byte == None && sign_pad == Some(positive_padded);
+    assert negative == None && padded == None && fraction_zero == None && decimal_zero == None;
+    assert too_precise == None && large == None && invalid_span == None && long_span == None;
+    let value = from_u64(u64::MAX);
+    assert value.magnitude[0] == 255 && value.magnitude[7] == 255 && value.magnitude[8] == 0;
+}
+
+#[test]
+fn decimal_text_is_canonical_and_output_is_atomic() {
+    let text = b"|0.0000000000000000000000000001|";
+    let q = match parse_decimal(&text, 1, text.len() - 1) {
+        Some(x) => x,
+        None => {
+            assert false;
+            return;
+        }
+    };
+    assert q.magnitude[0] == 1 && q.scale == 28;
+    let mut out = [255u8; 30];
+    let len = write_decimal(q, &mut out);
+    assert len == Some(30);
+    let mut i: usize = 0;
+    while i < out.len()
+        decreases out.len() - i
+    {
+        assert out[i] == text[1 + i];
+        i += 1;
+    }
+    let mut short = [7u8; 4];
+    let refused = write_decimal(q, &mut short);
+    assert refused == None && short == [7u8; 4];
+    let written_zero = write_decimal(zero(), &mut short);
+    assert written_zero == Some(1) && short[0] == 48 && short[1] == 7;
+    let padded = b"02";
+    let trailing = b"1.20";
+    let exp = b"1e1";
+    let bare = b".1";
+    let tail = b"1.";
+    let negative = b"-1";
+    let bad_padded = parse_decimal(&padded, 0, padded.len());
+    let bad_trailing = parse_decimal(&trailing, 0, trailing.len());
+    let bad_exp = parse_decimal(&exp, 0, exp.len());
+    let bad_bare = parse_decimal(&bare, 0, bare.len());
+    let bad_tail = parse_decimal(&tail, 0, tail.len());
+    let bad_negative = parse_decimal(&negative, 0, negative.len());
+    assert bad_padded == None
+        && bad_trailing == None
+        && bad_exp == None
+        && bad_bare == None
+        && bad_tail == None
+        && bad_negative == None;
+}
+
+#[test]
+fn exact_arithmetic_normalizes_before_narrowing() {
+    let mut max = Quantity { magnitude: [255u8; 64], scale: 0 };
+    max.magnitude[63] = 127;
+    let overflow = checked_add(max, from_u64(1));
+    let negative = checked_sub(zero(), from_u64(1));
+    let cancel = checked_sub(max, max);
+    let mut fraction = from_u64(5);
+    fraction.scale = 1;
+    let unit = checked_add(fraction, fraction);
+    // (2^511-1)/10 plus 0.3 yields (2^511+2)/10. The intermediate exceeds
+    // the positive limit and its final trailing zero makes the answer representable.
+    let mut huge_fraction = max;
+    huge_fraction.scale = 1;
+    let mut three_tenths = from_u64(3);
+    three_tenths.scale = 1;
+    let recovered = match checked_add(huge_fraction, three_tenths) {
+        Some(q) => q,
+        None => {
+            assert false;
+            return;
+        }
+    };
+    assert recovered.scale == 0 && recovered.magnitude[63] == 12;
+    let z = zero();
+    let one = from_u64(1);
+    assert overflow == None && negative == None && cancel == Some(z) && unit == Some(one);
+    let mut smallest = from_u64(1);
+    smallest.scale = 28;
+    let too_precise_to_store = checked_add(max, smallest);
+    let too_large_to_subtract = checked_sub(smallest, max);
+    assert too_precise_to_store == None && too_large_to_subtract == None;
+    let mut noncanonical = from_u64(10);
+    noncanonical.scale = 1;
+    let invalid = valid(noncanonical);
+    let rejected = checked_add(noncanonical, smallest);
+    assert !invalid && rejected == None;
+}

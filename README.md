@@ -14,6 +14,28 @@ Use the original bytes when comparing identities. For the compact Norito
 [model library](https://github.com/soramitsu/makoto-iroha-model-base).
 
 
+## Asset quantities
+
+The [quantity module](src/quantity.spec.mkt) implements the canonical nonnegative
+Iroha decimal domain. The little-endian mantissa spans 0 through 2^511−1 and the
+scale spans 0 through 28. Checked addition and subtraction retain the full aligned
+intermediate before removing fractional trailing zeroes and enforcing the final
+bound. The module also reads signed Norito mantissa spans and canonical quantity
+text and writes the same decimal text as Rust.
+
+The differential test evaluates 520 additions and subtractions, including
+fractional precision, carries, cancellation, overflow and underflow. From a Rust
+Iroha checkout with a warm `iroha_primitives` build, use the matching rlib and
+the library checkout in `PRIMITIVES`.
+
+```sh
+rustc --edition 2024 "$PRIMITIVES/conformance/quantity_reference.rs" \
+    --extern iroha_primitives="$RUST_PRIMITIVES_RLIB" \
+    -L "dependency=$(dirname "$RUST_PRIMITIVES_RLIB")" -o /tmp/quantity-reference
+python3 "$PRIMITIVES/conformance/quantity_compare.py" \
+    --kamotsu "$KAMOTSU" --reference /tmp/quantity-reference
+```
+
 ## Compact RS16 codes
 
 The [RS16 module](src/rs16.spec.mkt) implements Iroha's exact compact stripe

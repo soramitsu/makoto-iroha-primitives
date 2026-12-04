@@ -1,0 +1,24 @@
+/// A nonnegative Iroha Quantity. The magnitude is little-endian and bounded by
+/// 2^511-1. A canonical nonzero decimal fraction has no trailing decimal zero.
+#[derive(Copy)]
+pub struct Quantity {
+    pub magnitude: [u8; 64],
+    pub scale: u32,
+}
+
+/// The canonical zero quantity.
+pub fn zero() -> Quantity;
+/// Construct an integral amount.
+pub fn from_u64(n: u64) -> Quantity;
+/// Validate the exact signed-512-bit nonnegative decimal domain.
+pub fn valid(value: Quantity) -> bool;
+/// Read the minimal signed little-endian mantissa field, including its positive sign pad.
+pub fn from_le_bytes(data: &[u8], start: usize, end: usize, scale: u32) -> Option<Quantity>;
+/// Parse the canonical plain decimal spelling of an Iroha Quantity.
+pub fn parse_decimal(data: &[u8], start: usize, end: usize) -> Option<Quantity>;
+/// Write canonical plain decimal text. Failure leaves the output untouched.
+pub fn write_decimal(value: Quantity, out: &mut [u8]) -> Option<usize>;
+/// Add exact decimal amounts, then enforce the normalized result bounds.
+pub fn checked_add(a: Quantity, b: Quantity) -> Option<Quantity>;
+/// Subtract exact decimal amounts, refusing underflow and unrepresentable results.
+pub fn checked_sub(a: Quantity, b: Quantity) -> Option<Quantity>;
