@@ -114,3 +114,7 @@ iroha_primitives = { path = "../iroha_primitives" }
 ## License
 
 [Apache License 2.0](LICENSE).
+
+## Integer frames
+
+`numeric_frame::int_word` interprets a scalar register as a signed or unsigned 64-bit word. `int_word_frame_len` and `write_int_word` size and write the exact typed Norito `IntValueV1` frame. They enforce Iroha’s empty-mantissa encoding for zero and preserve unsigned values through `u64::MAX`.

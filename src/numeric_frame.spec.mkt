@@ -6,3 +6,18 @@ pub enum NumericKind {
 }
 /// Validate the complete numeric V1 frame in [start, end) using the selected nominal type.
 pub fn valid(kind: NumericKind, data: &[u8], start: usize, end: usize) -> bool;
+
+/// Exact signed magnitude of a public scalar interpreted as a signed or unsigned 64-bit word.
+#[derive(Copy)]
+pub struct IntWord {
+    magnitude: [u8; 8],
+    negative: bool,
+    zero: bool,
+    /// Logical 64-bit limbs for a conservative output size probe including the sign bit.
+    pub probe_limbs: u64,
+}
+pub fn int_word(word: u64, signed: bool) -> IntWord;
+/// Exact byte length of the canonical IntValueV1 frame, including its Norito header.
+pub fn int_word_frame_len(value: &IntWord) -> usize;
+/// Write the canonical IntValueV1 frame. Insufficient capacity preserves the destination.
+pub fn write_int_word(value: &IntWord, out: &mut [u8]) -> Option<usize>;
