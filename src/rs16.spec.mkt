@@ -69,3 +69,8 @@ pub fn recovery(k: usize, m: usize, available: u32) -> Option<RecoveryPlan>;
 /// Recover the missing columns and check each additional supplied row. Each row
 /// occupies width consecutive bytes. Reuse the plan for even windows in the same stripe.
 pub fn recover_columns(plan: &RecoveryPlan, columns: &mut [u8], width: usize) -> bool;
+
+/// Encode a compact payload into its systematic rows and parity rows in stripe order.
+/// Requires the exact payload and codeword lengths, and at least k*(m+3) scratch words.
+/// Invalid geometry, mismatched lengths and insufficient workspace return false.
+pub fn encode(s: &Shape, payload: &[u8], codeword: &mut [u8], workspace: &mut [u16]) -> bool;

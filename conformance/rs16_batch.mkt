@@ -1,0 +1,114 @@
+// Rust encodes two different complete 4+2 stripes. Compare the full output
+// under every common mask and a changing mask, including the whole-stripe route.
+fn same(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut i: usize = 0;
+    while i < a.len()
+        decreases a.len() - i
+    {
+        if a[i] != b[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+fn compare(full: &mut [u8], source: &mut [u8], out: &mut [u8], word: &mut [u8]) -> u8
+    uses io
+{
+    let width: usize = 8192;
+    let mut at: usize = 0;
+    while at < full.len()
+        decreases full.len() - at
+    {
+        match read_byte() {
+            Some(b) => {
+                full[at] = b;
+            },
+            None => {
+                return 1;
+            }
+        }
+        at += 1;
+    }
+    if read_byte() != None {
+        return 2;
+    }
+    let s = match rs16::shape(65536, 4, 2, width) {
+        Some(v) => v,
+        None => {
+            return 3;
+        }
+    };
+    at = 0;
+    while at < source.len()
+        decreases source.len() - at
+    {
+        source[at] = (19 + at * 73 + at / 4093) as% u8;
+        at += 1;
+    }
+    let mut scratch = [0u16; 20];
+    let generated = rs16::encode(&s, &source, &mut word, &mut scratch);
+    if !generated || !same(&word, &full) {
+        return 4;
+    }
+    let mut selection = 0u32;
+    while selection < 66
+        decreases 66 - selection
+    {
+        let mut flags = [0u8; 12];
+        let mut row: usize = 0;
+        let mut present: u32 = 0;
+        while row < 12
+            decreases 12 - row
+        {
+            let bit = (row % 6) as u32;
+            let mask = if selection == 64 {
+                if row < 6 { 15u32 } else { 51u32 }
+            } else if selection == 65 {
+                51u32
+            } else {
+                selection
+            };
+            let flag = ((mask >> bit) & 1) as u8;
+            flags[row] = flag;
+            if row < 6 {
+                present += flag as u32;
+            }
+            let mut i: usize = 0;
+            while i < width
+                decreases width - i
+            {
+                word[row * width + i] = if flag != 0 { full[row * width + i] } else { 255 };
+                i += 1;
+            }
+            row += 1;
+        }
+        if selection == 65 {
+            flags[11] = 2;
+        }
+        let recovered = rs16::reconstruct(&s, &mut word, &flags, &mut out, &mut scratch);
+        if recovered != (present >= 4 && selection != 65) {
+            return 5;
+        }
+        if recovered && (!same(&word, &full) || !same(&out, &source)) {
+            return 6;
+        }
+        selection += 1;
+    }
+    0
+}
+
+fn main() -> u8
+    uses io
+{
+    let code = compare(
+        &mut scratch_bytes(98304),
+        &mut scratch_bytes(65536),
+        &mut scratch_bytes(65536),
+        &mut scratch_bytes(98304),
+    );
+    code
+}

@@ -42,16 +42,17 @@ python3 "$PRIMITIVES/conformance/quantity_compare.py" \
 ## Compact RS16 codes
 
 The [RS16 module](src/rs16.spec.mkt) implements Iroha's exact compact stripe
-geometry and reconstructs every systematic and parity row from any k distinct
-rows per stripe. Symbols are little-endian GF(2^16) elements with primitive
+geometry, produces the complete codeword from a payload and reconstructs every
+systematic and parity row from any k distinct rows per stripe. Symbols are little-endian GF(2^16) elements with primitive
 polynomial 0x1100b. Evaluation points are successive powers of 2. The scalar
 implementation evaluates systematic Vandermonde interpolation in caller-owned
 buffers. It compares extra received rows, checks the last stripe's zero padding
 and copies the original payload in systematic order.
 
 Use `shape` to validate geometry and `chunk_range` to locate each row in the
-ordered codeword. Set one presence byte for each independently authenticated
-row. `reconstruct` needs at least 4*k u16 workspace words. Treat outputs as
+ordered codeword. For encoding, pass the exact payload and codeword lengths
+and at least k*(m+3) scratch words to `encode`. For recovery, set one presence
+byte for each independently authenticated row. `reconstruct` needs at least 4*k u16 workspace words. Treat outputs as
 scratch until reconstruction succeeds and every row commitment matches the
 signed manifest. A supplied honest row set authenticates neither its sender
 nor the certificate by itself.
@@ -77,7 +78,10 @@ The [Rust fixture producer](conformance/rs16_reference.rs) uses
 binary as `--reference` checks the pinned codewords and tests all 64 row masks
 on a fresh 4+2 Rust codeword with 256 KiB rows, including corrupt surplus originals.
 
-TODO: add equivalent SIMD kernels as Makoto exposes vector operations.
+The Arm64 compiler patch recognizes the checked 4+2 table operations. It uses
+NEON lookup instructions and can process disjoint whole stripes concurrently
+when they share four source coordinates. The Makoto fallback uses the same field
+products and byte order.
 
 ## Compare with Rust
 

@@ -25,6 +25,16 @@ def native_case(i, line):
     let s=match rs16::shape({length},{k},{m},{row}){{Some(v)=>v,None=>{{return false;}}}};
     let full=[{data}];
     if s.encoded!=full.len() || s.chunks!={stripes*n} {{return false;}}
+    let mut source=[0u8;{length}];
+    let mut pos:usize=0;
+    while pos<{length} decreases {length}-pos {{
+        source[pos]=((19+pos*73)%256) as u8;
+        pos+=1;
+    }}
+    let mut encoded=[255u8;{len(word)}];
+    let mut scratch=[0u16;{k*(m+3)}];
+    let encoded_ok=rs16::encode(&s,&source,&mut encoded,&mut scratch);
+    if !encoded_ok || encoded!=full {{return false;}}
     let masks=[{samples}];
     let mut selection: usize=0;
     while selection<masks.len() decreases masks.len()-selection {{
@@ -115,6 +125,10 @@ def main():
     pinned = (HERE / "rs16_vectors.txt").read_bytes()
     if args.reference and subprocess.check_output([args.reference.resolve()]) != pinned:
         raise ValueError("Rust encoder differs from pinned codewords")
+    if args.reference and subprocess.check_output([args.reference.resolve(), "--buffer-checks"]) != b"ok\n":
+        raise ValueError("Rust buffer rejections differ from encoder_rejects_geometry_and_buffer_mismatch")
+    if args.reference and subprocess.check_output([args.reference.resolve(), "--recovery-checks"]) != b"ok\n":
+        raise ValueError("Rust decoder differs on recovery masks or surplus-row corruption")
     rows = pinned.decode("ascii").splitlines()
     with tempfile.TemporaryDirectory(prefix="makoto-rs16-") as tmp:
         pkg = Path(tmp).resolve()
@@ -141,6 +155,11 @@ def main():
             if len(wide) != 6 * 262144:
                 raise ValueError("Rust oracle emitted an unexpected 4+2 codeword length")
             subprocess.run([pkg / "target/debug/rs16_vectors"], input=wide, check=True)
+            shutil.copyfile(HERE / "rs16_batch.mkt", pkg / "src/main.mkt")
+            subprocess.run([compiler, "build"], cwd=pkg, check=True)
+            batch = subprocess.check_output([args.reference.resolve(), "--two-stripes"])
+            subprocess.run([pkg / "target/debug/rs16_vectors"], input=batch, check=True)
+            print("Verified whole-codeword encode and 66 two-stripe reconstruction selections.")
             print("Verified all 64 4+2 masks at five window widths through 256 KiB, including corrupt surplus originals.")
     print("Verified both decoders for every mask on four Rust codewords and ten 16+16 selections, including cross-stripe bases, pure parity, bit 31, insufficient rows and corrupt extra originals.")
 

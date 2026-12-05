@@ -125,7 +125,12 @@ fn prepare(k: usize, n: usize, stripe: usize, present: &[u8], work: &mut [u16]) 
     if selected != k {
         return false;
     }
-    i = 0;
+    compute_weights(k, &mut work);
+    true
+}
+
+fn compute_weights(k: usize, work: &mut [u16]) {
+    let mut i: usize = 0;
     while i < k
         decreases k - i
     {
@@ -142,7 +147,6 @@ fn prepare(k: usize, n: usize, stripe: usize, present: &[u8], work: &mut [u16]) 
         work[2 * k + i] = inverse(w);
         i += 1;
     }
-    true
 }
 
 // At target t the numerator for basis i is product(t+x_j, j != i).
@@ -206,6 +210,209 @@ fn interpolate(
     true
 }
 
+fn recover_stripe(
+    s: &Shape,
+    stripe: usize,
+    size: usize,
+    base: usize,
+    present: &[u8],
+    codeword: &mut [u8],
+    workspace: &mut [u16],
+) -> bool {
+    let n = s.k + s.m;
+    if s.k == 4 && s.m == 2 && size >= 8192 {
+        let mut mask = 0u32;
+        let mut i: usize = 0;
+        while i < 6
+            decreases 6 - i
+        {
+            let flag = present[stripe * 6 + i];
+            if flag > 1 {
+                return false;
+            }
+            mask |= (flag as u32) << (i as u32);
+            i += 1;
+        }
+        let plan = match recovery(4, 2, mask) {
+            Some(v) => v,
+            None => {
+                return false;
+            }
+        };
+        let ok = recover_four_two(&plan, &mut codeword, base, size);
+        return ok;
+    }
+    let ready = prepare(s.k, n, stripe, &present, &mut workspace);
+    if !ready {
+        return false;
+    }
+    let mut selected: usize = 0;
+    let mut t = 1u16;
+    let mut row: usize = 0;
+    while row < n
+        decreases n - row
+    {
+        if selected < s.k && row == (workspace[selected] as usize) {
+            selected += 1;
+        } else {
+            coefficients(s.k, t, &mut workspace);
+            let received = present[stripe * n + row] == 1;
+            let ok = interpolate(s.k, base, row, size, received, &mut codeword, &workspace);
+            if !ok {
+                return false;
+            }
+        }
+        t = double(t);
+        row += 1;
+    }
+    true
+}
+
+fn copy_range(src: &[u8], from: usize, dst: &mut [u8], to: usize, count: usize) {
+    let mut i: usize = 0;
+    while i < count
+        decreases count - i
+    {
+        dst[to + i] = src[from + i];
+        i += 1;
+    }
+}
+
+fn can_batch(s: &Shape) -> bool {
+    s.k == 4
+        && s.m == 2
+        && s.maximum_row >= 8192
+        && s.terminal_row == s.maximum_row
+        && s.payload % (4 * s.maximum_row) == 0
+        && s.stripes > 1
+}
+
+fn batch_layout(s: &Shape, flags: &[u8]) -> Option<u32> {
+    let mut mask = 0u32;
+    let mut selected: usize = 0;
+    let mut i: usize = 0;
+    while i < 6
+        decreases 6 - i
+    {
+        if flags[i] > 1 {
+            return None;
+        }
+        mask |= (flags[i] as u32) << (i as u32);
+        selected += flags[i] as usize;
+        i += 1;
+    }
+    if selected != 4 {
+        return None;
+    }
+    while i < s.chunks
+        decreases s.chunks - i
+    {
+        if flags[i] != flags[i % 6] {
+            return None;
+        }
+        i += 1;
+    }
+    Some(mask)
+}
+
+fn copy_stripes(
+    src: &[u8],
+    src_width: usize,
+    dst: &mut [u8],
+    dst_width: usize,
+    used: usize,
+    count: usize,
+) {
+    let mut stripe: usize = 0;
+    while stripe < count
+        decreases count - stripe
+    {
+        copy_range(&src, stripe * src_width, &mut dst, stripe * dst_width, used);
+        stripe += 1;
+    }
+}
+
+pub fn encode(s: &Shape, payload: &[u8], codeword: &mut [u8], workspace: &mut [u16]) -> bool {
+    if !valid_shape(&s)
+        || payload.len() != s.payload
+        || codeword.len() != s.encoded
+        || workspace.len() < s.k * (s.m + 3) {
+        return false;
+    }
+    if can_batch(&s) {
+        let size = s.maximum_row;
+        let plan = match recovery(4, 2, 15) {
+            Some(v) => v,
+            None => {
+                return false;
+            }
+        };
+        copy_stripes(&payload, 4 * size, &mut codeword, 6 * size, 4 * size, s.stripes);
+        let ok = write_planned(&plan, &mut codeword, 0, size, s.stripes);
+        return ok;
+    }
+    let n = s.k + s.m;
+    let mut row: usize = 0;
+    let mut node = 1u16;
+    while row < s.k
+        decreases s.k - row
+    {
+        workspace[row] = row as u16;
+        workspace[s.k + row] = node;
+        node = double(node);
+        row += 1;
+    }
+    compute_weights(s.k, &mut workspace);
+    let mut stripe: usize = 0;
+    let mut consumed: usize = 0;
+    while stripe < s.stripes
+        decreases s.stripes - stripe
+    {
+        let size = width(&s, stripe);
+        let base = stripe * n * s.maximum_row;
+        let capacity = s.k * size;
+        let remaining = s.payload - consumed;
+        let used = if remaining < capacity { remaining } else { capacity };
+        copy_range(&payload, consumed, &mut codeword, base, used);
+        let mut i = used;
+        while i < capacity
+            decreases capacity - i
+        {
+            codeword[base + i] = 0;
+            i += 1;
+        }
+        if s.k == 4 && s.m == 2 && size >= 8192 {
+            let plan = match recovery(4, 2, 15) {
+                Some(v) => v,
+                None => {
+                    return false;
+                }
+            };
+            let ok = recover_four_two(&plan, &mut codeword, base, size);
+            if !ok {
+                return false;
+            }
+        } else {
+            row = s.k;
+            let mut t = node;
+            while row < n
+                decreases n - row
+            {
+                coefficients(s.k, t, &mut workspace);
+                let ok = interpolate(s.k, base, row, size, false, &mut codeword, &workspace);
+                if !ok {
+                    return false;
+                }
+                t = double(t);
+                row += 1;
+            }
+        }
+        consumed += used;
+        stripe += 1;
+    }
+    true
+}
+
 pub fn reconstruct(
     s: &Shape,
     codeword: &mut [u8],
@@ -220,50 +427,60 @@ pub fn reconstruct(
         || 4 * s.k > workspace.len() {
         return false;
     }
+    if can_batch(&s) {
+        match batch_layout(&s, &present) {
+            Some(mask) => {
+                let plan = match recovery(4, 2, mask) {
+                    Some(v) => v,
+                    None => {
+                        return false;
+                    }
+                };
+                let size = s.maximum_row;
+                let ok = write_planned(&plan, &mut codeword, 0, size, s.stripes);
+                if !ok {
+                    return false;
+                }
+                copy_stripes(&codeword, 6 * size, &mut payload_out, 4 * size, 4 * size, s.stripes);
+                return true;
+            }
+            None => {}
+        }
+    }
     let n = s.k + s.m;
     let mut stripe: usize = 0;
     let mut copied: usize = 0;
     while stripe < s.stripes
         decreases s.stripes - stripe
     {
-        let ready = prepare(s.k, n, stripe, &present, &mut workspace);
-        if !ready {
-            return false;
-        }
         let size = width(&s, stripe);
         let base = stripe * n * s.maximum_row;
-        let mut selected: usize = 0;
-        let mut t = 1u16;
-        let mut row: usize = 0;
-        while row < n
-            decreases n - row
-        {
-            if selected < s.k && row == (workspace[selected] as usize) {
-                selected += 1;
-            } else {
-                coefficients(s.k, t, &mut workspace);
-                let received = present[stripe * n + row] == 1;
-                let ok = interpolate(s.k, base, row, size, received, &mut codeword, &workspace);
-                if !ok {
-                    return false;
-                }
-            }
-            t = double(t);
-            row += 1;
+        let recovered = recover_stripe(
+            &s,
+            stripe,
+            size,
+            base,
+            &present,
+            &mut codeword,
+            &mut workspace,
+        );
+        if !recovered {
+            return false;
         }
-        let mut i: usize = 0;
         let systematic = s.k * size;
+        let remaining = s.payload - copied;
+        let used = if remaining < systematic { remaining } else { systematic };
+        copy_range(&codeword, base, &mut payload_out, copied, used);
+        let mut i = used;
         while i < systematic
             decreases systematic - i
         {
-            if copied < s.payload {
-                payload_out[copied] = codeword[base + i];
-                copied += 1;
-            } else if codeword[base + i] != 0 {
+            if codeword[base + i] != 0 {
                 return false;
             }
             i += 1;
         }
+        copied += used;
         stripe += 1;
     }
     copied == s.payload
@@ -507,10 +724,143 @@ pub fn recovery(k: usize, m: usize, available: u32) -> Option<RecoveryPlan> {
     }
     Some(plan)
 }
-// Reconstruct the two target symbols together. Each entry contains the
-// contribution to target 0 in the low half and to target 1 in the high half.
-// Byte planes combine adjacent nibble planes from the ordinary recovery plan.
-fn recover_four_two(plan: &RecoveryPlan, columns: &mut [u8], width: usize) -> bool {
+// Each byte lookup carries four GF16 product bytes, two for each target.
+// Form the byte tables once and read each input symbol once per pair of targets.
+fn write_targets(columns: &mut [u8], tables: &[u8; 1024], rows: &[u64; 6], width: usize) -> bool {
+    let mut products = [0u32; 2048];
+    let mut source: usize = 0;
+    while source < 4
+        decreases 4 - source
+    {
+        let mut plane: usize = 0;
+        while plane < 2
+            decreases 2 - plane
+        {
+            let mut byte: usize = 0;
+            while byte < 256
+                decreases 256 - byte
+            {
+                let mut packed = 0u32;
+                let mut lane: usize = 0;
+                while lane < 4
+                    decreases 4 - lane
+                {
+                    let t = (source * 4 + lane) * 64 + plane * 32;
+                    let product = tables[t + (byte & 15)] ^ tables[t + 16 + (byte >> 4)];
+                    packed |= (product as u32) << ((lane * 8) as u32);
+                    lane += 1;
+                }
+                products[source * 512 + plane * 256 + byte] = packed;
+                byte += 1;
+            }
+            plane += 1;
+        }
+        source += 1;
+    }
+    let a = rows[0] as usize;
+    let b = rows[1] as usize;
+    let c = rows[2] as usize;
+    let d = rows[3] as usize;
+    let x = rows[4] as usize;
+    let y = rows[5] as usize;
+    let mut at: usize = 0;
+    while at < width
+        decreases width - at
+    {
+        let value = products[columns[a + at] as usize]
+            ^ products[256 + columns[a + at + 1] as usize]
+            ^ products[512 + columns[b + at] as usize]
+            ^ products[768 + columns[b + at + 1] as usize]
+            ^ products[1024 + columns[c + at] as usize]
+            ^ products[1280 + columns[c + at + 1] as usize]
+            ^ products[1536 + columns[d + at] as usize]
+            ^ products[1792 + columns[d + at + 1] as usize];
+        columns[x + at] = value as% u8;
+        columns[x + at + 1] = (value >> 8) as% u8;
+        columns[y + at] = (value >> 16) as% u8;
+        columns[y + at + 1] = (value >> 24) as u8;
+        at += 2;
+    }
+    true
+}
+
+// Batch full-width stripes with the same four available source rows. A
+// join may run each disjoint stripe independently; tails and surplus rows
+// retain their checked interpolation and padding paths.
+fn write_stripes(
+    columns: &mut [u8],
+    tables: &[u8; 1024],
+    initial: &[u64; 6],
+    width: usize,
+    count: usize,
+) -> bool {
+    let mut stripe: usize = 0;
+    while stripe < count
+        decreases count - stripe
+    {
+        let mut rows = [0u64; 6];
+        let mut i: usize = 0;
+        while i < 6
+            decreases 6 - i
+        {
+            rows[i] = initial[i] + (stripe * 6 * width) as u64;
+            i += 1;
+        }
+        let ok = write_targets(&mut columns, &tables, &rows, width);
+        if !ok {
+            return false;
+        }
+        stripe += 1;
+    }
+    true
+}
+
+fn write_planned(
+    plan: &RecoveryPlan,
+    columns: &mut [u8],
+    start: usize,
+    width: usize,
+    count: usize,
+) -> bool {
+    let target0 = plan.targets[0] as u32;
+    let target1 = plan.targets[1] as u32;
+    let mut rows = [0u64; 6];
+    let mut tables = [0u8; 1024];
+    let mut source: usize = 0;
+    while source < 4
+        decreases 4 - source
+    {
+        rows[source] = (start + (plan.sources[source] as usize) * width) as u64;
+        let mut target: usize = 0;
+        while target < 2
+            decreases 2 - target
+        {
+            let mut i: usize = 0;
+            while i < 64
+                decreases 64 - i
+            {
+                let value = plan.table[(target * 4 + source) * 64 + i];
+                tables[(source * 4 + target * 2) * 64 + i] = value as% u8;
+                tables[(source * 4 + target * 2 + 1) * 64 + i] = (value >> 8) as u8;
+                i += 1;
+            }
+            target += 1;
+        }
+        source += 1;
+    }
+    rows[4] = (start + (target0 as usize) * width) as u64;
+    rows[5] = (start + (target1 as usize) * width) as u64;
+    let ok = write_stripes(&mut columns, &tables, &rows, width, count);
+    ok
+}
+
+fn recover_four_two(plan: &RecoveryPlan, columns: &mut [u8], start: usize, width: usize) -> bool {
+    let target0 = plan.targets[0] as u32;
+    let target1 = plan.targets[1] as u32;
+    if (plan.available & ((1u32 << target0) | (1u32 << target1))) == 0 {
+        let ok = write_planned(&plan, &mut columns, start, width, 1);
+        return ok;
+    }
     let mut products = [0u32; 2048];
     let mut s: usize = 0;
     while s < 4
@@ -537,12 +887,12 @@ fn recover_four_two(plan: &RecoveryPlan, columns: &mut [u8], width: usize) -> bo
         }
         s += 1;
     }
-    let a = (plan.sources[0] as usize) * width;
-    let b = (plan.sources[1] as usize) * width;
-    let c = (plan.sources[2] as usize) * width;
-    let d = (plan.sources[3] as usize) * width;
-    let x = (plan.targets[0] as usize) * width;
-    let y = (plan.targets[1] as usize) * width;
+    let a = start + (plan.sources[0] as usize) * width;
+    let b = start + (plan.sources[1] as usize) * width;
+    let c = start + (plan.sources[2] as usize) * width;
+    let d = start + (plan.sources[3] as usize) * width;
+    let x = start + (plan.targets[0] as usize) * width;
+    let y = start + (plan.targets[1] as usize) * width;
     let check_x = (plan.available & (1u32 << (plan.targets[0] as u32))) != 0;
     let check_y = (plan.available & (1u32 << (plan.targets[1] as u32))) != 0;
     let mut at: usize = 0;
@@ -595,7 +945,7 @@ pub fn recover_columns(plan: &RecoveryPlan, columns: &mut [u8], width: usize) ->
         return false;
     }
     if k == 4 && m == 2 && width >= 8192 {
-        let recovered = recover_four_two(&plan, &mut columns, width);
+        let recovered = recover_four_two(&plan, &mut columns, 0, width);
         return recovered;
     }
     let mut t: usize = 0;
@@ -675,9 +1025,67 @@ fn packed_four_two_recovers_and_checks_a_supplied_target() {
             return;
         }
     };
-    let valid = recover_four_two(&plan, &mut columns, 2);
+    let valid = recover_four_two(&plan, &mut columns, 0, 2);
     assert valid && columns == expected;
     columns[11] ^= 1;
-    let corrupt = recover_four_two(&plan, &mut columns, 2);
+    let corrupt = recover_four_two(&plan, &mut columns, 0, 2);
     assert !corrupt;
+}
+
+#[test]
+fn encoder_rejects_geometry_and_buffer_mismatch() {
+    let sh = match shape(3, 2, 1, 4) {
+        Some(v) => v,
+        None => {
+            assert false;
+            return;
+        }
+    };
+    let data = [10u8, 11, 12];
+    let mut word = [99u8; 6];
+    let mut short = [0u16; 7];
+    let mut work = [0u16; 8];
+    let missing = encode(&sh, &data, &mut word, &mut short);
+    let small = [10u8, 11];
+    let wrong = encode(&sh, &small, &mut word, &mut work);
+    let mut over = [0u8; 7];
+    let extra = encode(&sh, &data, &mut over, &mut work);
+    let mut forged = sh;
+    forged.stripes += 1;
+    let bad = encode(&forged, &data, &mut word, &mut work);
+    assert !bad && !wrong && !missing && !extra && word == [99u8; 6];
+}
+
+#[test]
+fn compact_encode_requires_the_rust_workspace_for_each_parity_dimension() {
+    let shape_42 = match shape(16, 4, 2, 4) {
+        Some(v) => v,
+        None => {
+            assert false;
+            return;
+        }
+    };
+    let input = [3u8; 16];
+    let mut first = [99u8; 24];
+    let mut short = [0u16; 19];
+    let mut exact = [0u16; 20];
+    let bad = encode(&shape_42, &input, &mut first, &mut short);
+    assert !bad && first == [99u8; 24];
+    let good = encode(&shape_42, &input, &mut first, &mut exact);
+    assert good;
+    let shape_43 = match shape(16, 4, 3, 4) {
+        Some(v) => v,
+        None => {
+            assert false;
+            return;
+        }
+    };
+    let mut second = [99u8; 28];
+    let mut small = [0u16; 23];
+    let mut enough = [0u16; 24];
+    let too_small = encode(&shape_43, &input, &mut second, &mut small);
+    assert !too_small && second == [99u8; 28];
+    let correct = encode(&shape_43, &input, &mut second, &mut enough);
+    let none = shape(16, 4, 0, 4);
+    assert correct && none == None;
 }
